@@ -1,0 +1,449 @@
+# GoVNC
+
+A small, portable Windows VNC viewer: **one EXE, no installer, no admin rights, no UAC prompt**.
+It connects to classic VNC servers such as **TightVNC, TigerVNC and UltraVNC**, with **ZRLE** compression and
+**VeNCrypt/TLS** encryption when the server offers them.
+
+**Repository:** https://github.com/bangsmackpow/govnc
+
+- **Deliverable:** [`dist/GoVNC.exe`](dist/GoVNC.exe) (version **1.1.0.0**, about 135 KB, single file) -
+  download it directly from the repository and run it; no installation needed.
+- **Runtime:** .NET Framework 4.8, which is built into Windows 10 (1903+) and Windows 11. Nothing else to deploy.
+- **Elevation:** `asInvoker` manifest. Launched from a standard user account, the process token reports
+  `TokenElevation = 0`.
+- **No external dependencies:** no DLLs, config files, registry writes, or installer.
+
+![GoVNC connected over VeNCrypt/TLS with ZRLE](artifacts/ui-11-vencrypt.png)
+
+## Quick start
+
+1. Copy `dist\GoVNC.exe` to the machine and run it.
+2. Enter the VNC server's **host / IP** and **port** (default `5900`).
+3. Optionally enter the VNC password. If you leave it empty, GoVNC prompts only when the server asks for one.
+4. Click **Connect** (or press Enter).
+
+Or launch straight from a command line / shortcut:
+
+```powershell
+# Connect to host on the default port 5900 (password prompt appears if required)
+.\GoVNC.exe 192.168.1.50
+
+# Connect to an explicit port or VNC display
+.\GoVNC.exe 192.168.1.50:5901
+.\GoVNC.exe 192.168.1.50:1          # display :1 == port 5901
+
+# Unattended start using an environment variable (keeps the password out of process arguments)
+$env:GOVNC_PASSWORD = 'my-vnc-password'
+.\GoVNC.exe 192.168.1.50:5901 --no-password-prompt
+
+# Full screen and exclusive (disconnect other viewers)
+.\GoVNC.exe 192.168.1.50 -p my-vnc-password -f -e
+
+# VeNCrypt/TLS server with a self-signed certificate, pinned by its SHA-256 fingerprint
+.\GoVNC.exe 192.168.1.50 --tls-fingerprint <sha256-hex> -p my-vnc-password
+
+# VeNCrypt X509Plain (username/password inside TLS); omit -u/-p to be prompted
+.\GoVNC.exe 192.168.1.50 -u alice -p my-password --tls-fingerprint <sha256-hex>
+
+# Watch-only session with clipboard sync disabled, and no automatic reconnect
+.\GoVNC.exe 192.168.1.50 --view-only --clipboard off --no-reconnect
+
+# Print the version / full usage text
+.\GoVNC.exe --version
+.\GoVNC.exe --help
+```
+
+When a server offers VeNCrypt, GoVNC uses TLS automatically. A system-trusted certificate with a matching hostname
+is accepted silently; a self-signed or mismatched certificate shows its details and SHA-256 fingerprint and asks
+before trusting it (remembered for this GoVNC session only). X509Vnc reuses the normal VNC password prompt/box,
+X509None needs no further login, and X509Plain prompts for a username and password or uses `-u`/`-p` when both
+were supplied.
+
+### Address forms
+
+| Input | Meaning |
+|---|---|
+| `host` | port `5900` |
+| `host:5901` | explicit port (numbers 100-65535 are treated as ports) |
+| `host:1` | VNC display `:1`, i.e. port `5901` (numbers 0-99 are display numbers) |
+| `host::5901` | explicit port (standard VNC notation) |
+| `[fe80::1]:5900` | IPv6 address |
+| `vnc://host:5900/` | scheme and trailing slash are ignored |
+
+The host box also accepts `host:port`; the **Port** box is used when no port is embedded in the host text.
+
+### Options
+
+| Option | Description |
+|---|---|
+| `-p`, `--password <pw>` | VNC password, or the password for VeNCrypt Plain. Also settable via `GOVNC_PASSWORD` (CLI option wins). |
+| `-u`, `--username <user>` | Username for VeNCrypt TLS Plain servers. Also settable via `GOVNC_USERNAME`. |
+| `--tls-fingerprint <sha256>` | Pin the server's TLS certificate: trust only this SHA-256 fingerprint (colons/spaces optional). Implies TLS is required, so no silent fallback to classic auth. |
+| `-e`, `--exclusive` | Ask the server to disconnect other viewers. Default is shared. |
+| `-f`, `--fullscreen` | Start in full screen on the monitor that contains the window. |
+| `--view-only` | Start with local keyboard, mouse and wheel input disabled. |
+| `--clipboard <mode>` | Clipboard sync direction: `both` (default), `send`, `receive`, or `off`. |
+| `--reconnect` / `--no-reconnect` | Enable (default) or disable automatic reconnect after unexpected connection drops. |
+| `--no-password-prompt` | Never open password, VeNCrypt-credentials, or TLS-trust dialogs; fail with a clear error instead. Useful for scripts (combine with `--tls-fingerprint` and credentials). |
+| `--version` | Print `GoVNC 1.1.0.0` to a redirected/attached console, or show it in a small dialog when launched from Explorer. |
+| `-h`, `--help` | Show usage (printed to the parent console when available, otherwise a dialog). |
+
+## What is supported
+
+**Protocol and authentication**
+
+- RFB 3.3, 3.7 and 3.8 handshakes (unknown 3.x versions fall back to 3.3, per RFC 6143).
+- Security type **None (1)** and **VNC Authentication (2)** (DES challenge/response with VNC bit-reversed key,
+  including empty passwords and password retry).
+- **VeNCrypt 0.2 (security type 19) over TLS 1.2** (Schannel via `SslStream`), with subtypes:
+  - **X509Vnc (261)**: TLS + classic VNC password (works with the existing password box/prompt).
+  - **X509Plain (262)**: TLS + username/password (credentials dialog, `--username`/`--password`, or
+    `GOVNC_USERNAME`/`GOVNC_PASSWORD`; sent UTF-8 inside TLS).
+  - **X509None (260)**: TLS only, no inner login.
+- TLS certificate handling:
+  - System-trusted certificate with matching hostname: accepted silently (`SslPolicyErrors.None`).
+  - Otherwise an explicit SHA-256 pin (`--tls-fingerprint`) is required or, interactively, a trust dialog shows
+    Subject, Issuer, validity, policy problem and SHA-256 fingerprint; Cancel is the default and Enter does not
+    accept. Trusted fingerprints are cached in memory for the GoVNC session (retries/reconnects do not re-prompt).
+  - A pinned fingerprint mismatch fails, naming both fingerprints. Rejecting a certificate does not downgrade.
+- VeNCrypt is preferred whenever offered. Username supplied -> X509Plain first, otherwise X509Vnc first, then
+  X509Plain, then X509None. If the server offers no usable subtype but also offers classic None/VncAuth (and no
+  `--tls-fingerprint` was pinned), the worker falls back once to classic security. The status bar shows `TLS`
+  when the session is encrypted.
+- Clear errors for unsupported security types (anonymous TLS subtypes 257-259, SASL, RealVNC account auth,
+  UltraVNC MS Logon, etc.), refused connections, timeouts, closed connections, invalid greetings and protocol
+  violations.
+- Automatic prompts on the UI thread when the server requires a VNC password, VeNCrypt username/password or TLS
+  trust; wrong passwords/credentials re-prompt up to five times.
+- Handshake timeout while connecting; idle incremental updates wait indefinitely after the first frame.
+
+**Framebuffer**
+
+- Requests a 32-bpp little-endian true-colour format (`BGRX`) so no palette is needed.
+- Encodings, in preference order: **ZRLE (16)**, **Hextile (5)**, **CopyRect (1)**, **RRE (2)**, **Raw (0)**.
+- **ZRLE** is fully decoded: 64x64 tiles, raw tiles, solid tiles, packed palettes (1/2/4 bits; 2-16 colours),
+  plain RLE and palette RLE, partial tiles, and the connection-wide zlib/DEFLATE stream that is sync-flushed
+  between rectangles (back-references can span rectangles). Since .NET Framework's `DeflateStream` cannot pause
+  at flush boundaries, GoVNC includes a small incremental RFC 1951 inflater (`DeflateDecoder.cs`) that keeps its
+  bit buffer and 32 KiB history window across rectangles and decodes only as many bytes as the ZRLE tiles consume.
+- Pseudo-encodings: **DesktopSize (-223)** (dynamic resize preserves the top-left content and requests a full refresh)
+  and **Cursor (-239)** (local cursor with correct hotspot, including hidden cursors).
+- Server messages: FramebufferUpdate, SetColorMapEntries (consumed), Bell, ServerCutText.
+- Client messages: SetPixelFormat, SetEncodings, FramebufferUpdateRequest, KeyEvent, PointerEvent, **ClientCutText**.
+
+**Input and UI**
+
+- Keyboard via X11 keysyms using the active Windows layout; navigation/function/numpad keys, auto-repeat,
+  and AltGr (Ctrl+Alt) handling.
+- Mouse move, left/middle/right buttons, wheel (buttons 4/5); coordinates are mapped correctly in fit and
+  scrolled 1:1 modes; keys/buttons are released when focus is lost.
+- **Bidirectional text clipboard sync** (RFB ClientCutText / ServerCutText):
+  - Remote clipboard changes are placed on the local clipboard immediately (best effort).
+  - Local clipboard changes are detected by a 250 ms poll and sent to the server; this works even while the
+    GoVNC window is in the background or full screen.
+  - An echo-loop guard keeps one shared baseline: text received from the server is never bounced back, and the
+    local clipboard present at connect time is only used as the baseline - it is not pushed until it changes.
+  - Line endings are normalized between Windows CRLF and RFB LF. Outgoing text is limited to 1 MiB (an oversized
+    copy is skipped with a toast); clearing the local clipboard is ignored instead of clearing the remote one.
+- **Fit** mode scales the remote desktop to the window; **View: 1:1** shows it at actual size with scrollbars
+  when it is larger than the window.
+- **Full screen (F11)**: borderless maximized view; the toolbar auto-hides and reappears when the mouse reaches
+  the top edge. F11 or the button exits.
+- **Send keys** menu for combinations that Windows normally intercepts: Ctrl+Alt+Del, Alt+Tab, Ctrl+Esc, Alt+F4,
+  Ctrl+Shift+Esc, Windows key.
+- Dark connection bar, status bar with server name/resolution/last encoding/TLS, clear overlay on errors.
+- Multiple instances can run side by side; the connection runs on a background thread so the UI stays responsive
+  while connecting or prompting for a password.
+
+**Tools menu and v1.1 conveniences**
+
+The toolbar's **Tools ▾** button replaces the old Send keys button and opens a compact menu:
+
+| Item | Behavior |
+|---|---|
+| **Save screenshot** | Saves the current remote framebuffer at **native remote resolution** (not scaled) as PNG to `Pictures\GoVNC\GoVNC_<host>_<port>_<yyyyMMdd_HHmmss_fff>.png`. Set `GOVNC_SCREENSHOT_DIR` to override the directory (useful for locked-down systems/tests). A toast shows the saved filename. Disabled until a frame exists. |
+| **Send clipboard now** | Explicitly sends the current local clipboard text once, even if automatic local sending is off. Normalizes line endings, enforces the 1 MiB limit, reports empty/too-large/errors via toast. |
+| **Send local clipboard** ✓ | Toggle automatic local-to-remote clipboard sync. Turning it off stops the 250 ms poll. Re-enabling snapshots the current local clipboard as the new baseline so stale text is not immediately pushed. |
+| **Receive remote clipboard** ✓ | Toggle remote-to-local clipboard sync. When off, `ServerCutText` messages are ignored and the local clipboard is untouched. |
+| **View only** | Toggle that blocks local keyboard/mouse/wheel input and releases any held keys/buttons. `VIEW ONLY` appears in amber in the status bar and `[View only]` in the title. Clipboard direction is controlled separately. |
+| **Auto-reconnect** ✓ | Toggle automatic reconnect (on by default). |
+| **Send keys ▸** | Submenu with the previous key combinations: Ctrl+Alt+Del, Alt+Tab, Ctrl+Esc, Alt+F4, Ctrl+Shift+Esc, Windows key. Disabled while not connected. |
+| **Open screenshots folder** | Opens the screenshot directory in Explorer (creates it if necessary). |
+| **About GoVNC** | Shows the About dialog with version 1.1.0.0 and a feature summary. |
+
+**Automatic reconnect** (default on; `--reconnect` / `--no-reconnect`):
+
+- Applies only after a session was successfully established. A failed first connection (bad host, refused port,
+  wrong password) still fails immediately with the existing error overlay.
+- Retries only **transient failures**: connect refused/unreachable/timed out, server closed/reset, socket read/write
+  errors, and TLS transport handshake failures. It never retries authentication failures, cancelled prompts,
+  rejected/mismatched certificates, unsupported security types, or protocol errors.
+- Backoff: **1, 2, 4, 8, 15, 30, 30… seconds**, reset to 1 s after each successful reconnect.
+- While waiting, the overlay/title/status show `Reconnecting…` with the attempt, delay and last error; the
+  Disconnect button becomes **Cancel**. Clicking Cancel (or turning Auto-reconnect off while waiting) stops
+  retrying and returns to the disconnected error view.
+- Uses the in-memory session options: host/port, username, pinned fingerprint, and prompted VNC or Plain
+  credentials are reused silently. Trusted TLS fingerprints from the session cache do not re-prompt. If the server
+  password changed, the normal retry prompt appears once; cancelling it stops reconnecting.
+- On reconnect the old frame/clipboard baseline/telemetry are cleared and a fresh full frame is requested.
+
+**Telemetry and title**
+
+- Status bar right label: `1024 × 640 · ZRLE · TLS · 7 fps · 272 KB/s` (plus `VIEW ONLY · ` prefix in amber when
+  active). FPS counts framebuffer updates containing pixel changes; KB/s is application bytes read per second
+  (after TLS decryption) measured over the 1 s telemetry interval. Both reset on reconnect and fall to 0 when idle.
+- Window title: `GoVNC — host:port (W×H)` while connected, `GoVNC — reconnecting to host:port…` while retrying,
+  and `GoVNC` when idle; ` [View only]` is appended when applicable. DesktopSize changes update the title.
+- Full screen targets the monitor that contains the window and restores the previous windowed bounds/maximized
+  state on exit.
+
+**Not persisted (by design for now):** window size/position, view mode, view-only/clipboard/auto-reconnect
+preferences, screenshot directory overrides, trusted certificates and credentials are **in memory only** for the
+current process. Saved connections/profiles are intentionally deferred to a separate design.
+
+## Not supported (by design, to keep it small)
+
+- Encodings **Tight (7), TRLE (15), Zlib (6) and JPEG** - servers fall back to ZRLE/Hextile/Raw because only the
+  encodings above are advertised. ZRLE covers the bandwidth-saving role for the target servers; Tight would add
+  extra complexity (multiple zlib streams and JPEG) for a modest further gain.
+- VeNCrypt subtypes we do not implement: **Plain (256, unencrypted)**, **anonymous TLS** TLSNone/TLSVnc/TLSPlain
+  (257-259; Schannel has no anonymous cipher suites), and SASL/Ident (263+). Only **X509-prefixed** subtypes
+  (certificate-based TLS) are supported. TLS is **1.2** only (not TLS 1.3) and no client certificates are supported.
+- Other security systems: **RealVNC RA2/account auth, Apple DH, UltraVNC MS Logon**.
+- If a server only offers anonymous-TLS VeNCrypt (common when TigerVNC is configured without an X.509 certificate),
+  configure the server with a certificate so it offers X509Vnc/X509Plain, or use classic auth behind a VPN.
+- Clipboard formats other than plain text (images, HTML, RTF), non-Latin-1 clipboard text (RFB 3.x cut text is
+  ISO-8859-1, so unsupported characters are sent as `?`), and outgoing clipboard text above 1 MiB.
+- File transfer, audio, printing, chat, multi-monitor ExtendedDesktopSize, and IME composition.
+- Settings/history persistence - the viewer always starts with empty fields (unless launched with an address).
+  Window size/position, view mode, view-only/clipboard/auto-reconnect toggles, trusted TLS certificates and
+  credentials are kept in memory only for the current GoVNC process. Saved connections/profiles are deferred to a
+  separate design.
+
+## Security notes
+
+Classic VNC Authentication is weak (single DES, password effectively 8 bytes) and classic RFB traffic
+**including keystrokes and clipboard text is not encrypted**. Over an untrusted network use a server that offers
+VeNCrypt X509Vnc/X509Plain/X509None, or run classic VNC through a VPN / SSH tunnel. Do not expose port 5900
+directly to the internet.
+
+- **Verify the TLS fingerprint.** A self-signed certificate proves nothing until you compare the SHA-256 fingerprint
+  in the trust dialog (or the `--tls-fingerprint` pin) with the server's actual certificate. GoVNC deliberately
+  does not accept untrusted certificates silently and does not downgrade after a rejected certificate.
+- **Check the `TLS` indicator.** If a server offers no usable VeNCrypt subtype and no fingerprint was pinned,
+  GoVNC may fall back to classic unencrypted VNC when the server also offers it. The status bar shows `TLS` only
+  when the session is actually encrypted; supplying `--tls-fingerprint` disables that fallback.
+- TLS 1.2 with the Windows Schannel trust store is used. Certificate trust decisions are remembered only for the
+  current GoVNC process and are never written to disk.
+- In an encrypted session, clipboard sync is protected by TLS; in a classic session it is sent in cleartext.
+  Remote clipboard updates overwrite the local clipboard automatically, and anything you copy locally while
+  connected is sent to the remote server. Avoid copying secrets over an untrusted link; clipboard handling is
+  best-effort (plain text only).
+- `--password` is visible in process arguments and shell history. Prefer the prompts or `GOVNC_PASSWORD`
+  (and `GOVNC_USERNAME`). The password box, CLI values and environment variables live only in memory; GoVNC writes
+  no credentials or settings to disk.
+
+## Build
+
+Requirements: Windows 10/11, Windows PowerShell 5.1+ (or PowerShell 7), and the C# compiler that ships with
+.NET Framework 4.x (`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`). No .NET SDK or NuGet packages
+are needed.
+
+```powershell
+cd govnc
+powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Tests
+```
+
+This produces:
+
+- `dist\GoVNC.exe` - the portable viewer
+- `tests\bin\ProtocolTests.exe`, `tests\bin\CursorBuilderTests.exe`, `tests\bin\GoVncMockServer.exe`
+
+On the first `-Tests` build, `build.ps1` calls `tools\make-test-cert.ps1` (through Windows PowerShell 5.1) to
+create a throwaway self-signed localhost certificate for the TLS mock tests in the **git-ignored**
+`tests\TestCert.cs`. The certificate is created in the per-user certificate store (no admin rights required),
+exported, and removed from the store again; no private key is committed to the repository. Delete
+`tests\TestCert.cs` or run `tools\make-test-cert.ps1 -Force` to generate a fresh one.
+
+Run all tests (protocol, cursor, UI smoke):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File test.ps1
+# skip the UI tests on a non-interactive/headless machine:
+powershell -NoProfile -ExecutionPolicy Bypass -File test.ps1 -NoUi
+```
+
+The icon is embedded from `assets\govnc.ico`; regenerate it with `tools\make-icon.ps1` if needed.
+`tools\capture-window.ps1` is a test helper that captures a window with `PrintWindow` (so overlapped windows do
+not interfere with screenshots in `artifacts\`).
+
+## Verification
+
+Last full run on Windows 11 (build 26300), non-elevated standard user:
+
+| Suite | Result |
+|---|---|
+| Protocol tests (`ProtocolTests.exe`) | **11 / 11 passed** |
+| Cursor builder tests (`CursorBuilderTests.exe`) | **1 / 1 passed** |
+| UI smoke tests (`tests\ui-smoke.ps1`) | **16 / 16 passed** |
+
+**Protocol tests cover:** known VNC DES vector (`browsers`); incremental RFC 1951 inflater against
+`DeflateStream`-compressed mixed data fed in odd-sized chunks (fixed/dynamic Huffman, matches, length/distance);
+ZRLE (64x64 tiles, partial tiles, raw/solid tiles, packed palettes of 2/5/16 colours using 1- and 4-bit packing,
+plain RLE with runs spanning rows and lengths >255, palette RLE with single and multi-byte runs, two consecutive
+rectangles sharing one sync-flushed zlib stream, non-first rectangle without a zlib header); RFB 3.8 None + Raw +
+input messages; VNC authentication success/failure/prompt/cancel; 3.3/3.7/3.8 negotiation variants (including
+unknown 3.x fallback); VeNCrypt/TLS (X509Vnc including input and clipboard messages over TLS; X509Plain with
+supplied credentials, prompted credentials and wrong credentials carrying `VncAuthMethod.PlainCredentials`;
+X509None; untrusted certificate rejection with fingerprint; certificate prompt details/accept/reject; pin mismatch;
+unsupported subtypes with and without classic fallback; version-ack failure; TLS-ack failure); Hextile, RRE,
+overlapping CopyRect, DesktopSize, Cursor pseudo-encoding, ServerCutText, ClientCutText (Latin-1 and oversized
+rejection), Bell, SetColorMapEntries, unsupported encodings, closed connections, idle timeout handling, and
+telemetry counters (`BytesRead`, `FrameUpdates`), prompted-password retention on session options, and transient
+error classification (server close/refused = retryable; untrusted certificate and pin mismatch = not retryable).
+
+**UI smoke tests drive the real `GoVNC.exe` against `GoVncMockServer.exe` (a local RFB 3.8 server that sends ZRLE
+full frames, Raw incremental updates, a cursor and clipboard updates):**
+
+1. Toolbar connect, password prompt, wrong password → retry prompt → success, keyboard events, mouse/wheel events,
+   Fit ↔ 1:1, full screen toolbar auto-hide/reveal, F11 toggle, disconnect/reconnect with password box.
+2. CLI auto-connect with `GOVNC_PASSWORD`; wrong password with `--no-password-prompt` shows the failure overlay
+   without a retry dialog.
+3. 1600×900 remote in 1:1 mode gets scrollbars; scrolling repaints the shifted framebuffer; Fit removes scrollbars.
+4. Bidirectional clipboard: server `ServerCutText` appears on the Windows clipboard, is not echoed back to the
+   server, local clipboard changes arrive at the server as exact Latin-1 `ClientCutText` once per change, and a
+   second local copy is sent again. The test restores the original clipboard text afterwards.
+5. Connection refused shows a clear error overlay.
+6. VeNCrypt/TLS X509Vnc via CLI with a pinned SHA-256 fingerprint and VNC password: TLS 1.2 established, ZRLE
+   advertised first and decoded for the full frame, `TLS` shown in the status bar, screenshot `ui-11-vencrypt.png`.
+7. Interactive VeNCrypt/TLS X509Plain: untrusted self-signed certificate dialog → **Trust and Connect** →
+   credentials dialog (username prefilled) → wrong password → server rejects → credentials retry dialog appears
+   *without* asking for the certificate again (session trust cache) → correct password → connected; screenshot
+   `ui-12-vencrypt-plain.png`.
+8. VeNCrypt offer with only unsupported subtypes (258, 259) plus classic VncAuth falls back to classic auth and
+   connects without claiming TLS.
+9. Auto-reconnect: the mock drops the first connection after 1.2 s; the UI shows `Reconnecting…`, the button
+   becomes **Cancel**, title/status show the retry target, and a second connection automatically restores frames
+   (`ui-15-reconnected.png`).
+10. Cancel during the reconnect wait stops retrying: the server stays at one connection and the UI returns to
+    `Disconnected` with the title `GoVNC`.
+11. `--no-reconnect`: a forced drop ends in `Connection failed` and never makes a second connection.
+12. Tools → **View only**: the title gains `[View only]`, the status label is amber with `VIEW ONLY` prefix
+    (`ui-18-view-only.png`), posted key/mouse-button messages produce no server events, and toggling it off restores
+    input immediately.
+13. `--clipboard send` ignores remote `ServerCutText` while still sending local copies; `--clipboard off` ignores
+    both directions.
+14. Tools clipboard controls: turning **Send local clipboard** off suppresses automatic sends; **Send clipboard
+    now** still sends once; re-enabling snapshots the current clipboard (no immediate resend) and later local copies
+    send again. Clipboard text is restored after each test.
+15. Telemetry/title/screenshot/About: info label shows positive fps and KB/s, the title contains host and
+    resolution, **Save screenshot** writes a native 1024×640 PNG named
+    `GoVNC_127.0.0.1_5945_<timestamp>.png` to the overridden folder, and **About GoVNC** opens/closes showing
+    version 1.1.0.0 (`ui-16-telemetry.png`, `ui-17-about.png`).
+16. `--version` and `--help` write the expected text to redirected stdout and exit 0.
+
+Screenshots from the last run are in `artifacts\` (`ui-01-empty.png` … `ui-18-view-only.png`);
+`ui-13-tls-certificate.png` and `ui-14-credentials.png` show the TLS trust and credentials prompts,
+`ui-16-telemetry.png` shows fps/KB/s telemetry and the dynamic title, and `ui-17-about.png` shows the About dialog.
+
+**Testing status:** automated tests run against the in-repo RFC 6143/VeNCrypt mock server, which implements
+RFB 3.8, ZRLE, classic auth and a real TLS 1.2 handshake using a throwaway self-signed localhost certificate
+generated locally into the git-ignored `tests\TestCert.cs` (see Build above). The portable viewer has also been used successfully against a live
+VNC server for normal desktop sessions. Live compatibility with every TightVNC / TigerVNC / UltraVNC version and
+every VeNCrypt/ZRLE configuration has not been exhaustively tested; if a specific server behaves differently,
+please open an issue with the overlay message and server details.
+
+## License
+
+GoVNC is released under the **MIT License**. See [LICENSE](LICENSE). You may use, modify and redistribute it
+(including commercially) provided the copyright notice and permission notice are included; the software is
+provided "as is", without warranty of any kind.
+
+## File map
+
+```text
+govnc/
+  dist\GoVNC.exe            portable single-file viewer
+  app.manifest              asInvoker, no uiAccess, DPI-aware, common controls v6
+  assets\govnc.ico          embedded application icon
+  build.ps1 / test.ps1      build and test entry points
+  src\
+    Program.cs              entry point, --version/--help console output, exception guard
+    CliOptions.cs           command-line parsing: credentials, TLS pin, view-only, clipboard, reconnect, version
+    EndpointParser.cs       host[:port], host:display, host::port, [IPv6]:port
+    MainForm.cs             UI, connection worker, Tools menu, reconnect state machine, prompts, clipboard
+                            controls, telemetry/title, screenshots, full screen, VeNCrypt retries/fallback
+    RemoteView.cs           painting, fit/1:1, view-only gating, mouse/wheel/keyboard input, PNG frame export
+    PasswordDialog.cs       modal VNC password prompt with retry title
+    CredentialsDialog.cs    modal VeNCrypt username + password prompt
+    TlsTrustDialog.cs       untrusted TLS certificate details/fingerprint trust prompt
+    AboutDialog.cs          About GoVNC dialog (version 1.1.0.0 and feature summary)
+    RfbClient.cs            RFB handshake, security, ZRLE/Hextile/Raw..., framebuffer, input, cursor, cut text,
+                            telemetry counters, transient error flag, prompted-password retention
+    DeflateDecoder.cs       incremental RFC 1951 DEFLATE + connection-wide ZRLE zlib wrapper
+    ZrleDecoder.cs          ZRLE 64x64 tile decoder (palettes, packed pixels, RLE)
+    RfbReader.cs            buffered big-endian RFB stream reader with byte counter
+    VncAuth.cs              classic VNC DES challenge/response
+    KeyMap.cs               Windows virtual keys -> X11 keysyms
+    NativeMethods.cs        cue banners, keyboard state, dark title bar
+    CursorBuilder.cs        RFB cursor -> in-memory .cur (size + hotspot)
+    AssemblyInfo.cs         assembly metadata
+  tests\
+    ProtocolTests.cs        scripted mock-server protocol/encoding/TLS tests
+    CursorBuilderTests.cs   cursor size/hotspot/hidden cursor tests
+    TestCert.cs             GENERATED locally by tools\make-test-cert.ps1; git-ignored, never commit
+    VisualMockServer.cs     demo RFB server: GDI+ desktop, ZRLE frames, TLS modes, clipboard, input log,
+                            --drop-after connection drop for reconnect tests
+    ui-smoke.ps1            Win32-driven end-to-end UI tests + screenshots
+  tools\
+    make-icon.ps1           generates assets\govnc.ico
+    make-test-cert.ps1      generates git-ignored tests\TestCert.cs (throwaway localhost TLS test certificate)
+    capture-window.ps1      DPI-aware PrintWindow screenshot helper (supports dialog HWNDs)
+  artifacts\                UI test screenshots (logs are git-ignored)
+```
+
+## How it works (short version)
+
+- The win32 manifest requests `asInvoker`, so Windows never shows a UAC prompt. The EXE is AnyCPU (64-bit on
+  64-bit Windows) and links only to framework assemblies (`System`, `System.Drawing`, `System.Windows.Forms`).
+- `MainForm` runs connections on a background thread and marshals events back with `BeginInvoke`. A generation
+  counter makes stale workers, events and dialogs harmless after Disconnect/Reconnect/Close. The worker loops for
+  auth retries, remembers user-trusted certificate fingerprints for the session, and can retry classic security
+  when a VeNCrypt offer had no usable subtype.
+- Reconnect state is driven from the UI thread: when a worker finishes with a transient failure and a session had
+  already been established, `ScheduleReconnect` starts a one-shot `reconnectTimer` (1/2/4/8/15/30 s), keeps the
+  in-memory `RfbClientOptions` (including credentials prompted during the session), and `BeginConnectionAttempt`
+  creates a fresh generation/worker/prompt set on each try. Non-transient errors and cancelled prompts finalize to
+  the normal error/disconnected state; Disconnect or turning Auto-reconnect off cancels a pending timer.
+- `RemoteView.ViewOnly` gates `IsInputReady` and calls `ResetInput(true)` when enabled so held keys/buttons are
+  released. `TrySaveFrame` writes the existing native-resolution `Format32bppRgb` bitmap to PNG.
+- Telemetry is computed on the UI thread once per second from `RfbClient.BytesRead` (counted by `RfbReader` at the
+  stream/TLS layer) and `RfbClient.FrameUpdates` (pixel-changing framebuffer updates). Window title and the right
+  status label are rebuilt centrally (`UpdateTitle`, `UpdateInfoLabel`).
+- `RfbClient` negotiates RFB 3.3/3.7/3.8, authenticates (None, VNC Auth, or VeNCrypt X509Vnc/X509Plain/X509None),
+  requests `BGRX` 32-bpp, advertises `ZRLE, Hextile, CopyRect, RRE, Raw, DesktopSize, Cursor`, keeps the framebuffer
+  in a `byte[]` guarded by a lock, and advances updates one request at a time (incremental after each frame, full
+  after a desktop resize).
+- VeNCrypt negotiation follows v0.2: version exchange (0.2, zero ack), U32 subtype list/choice, one-byte TLS
+  confirmation (`1`), then `SslStream.AuthenticateAsClient` over the existing TCP stream with TLS 1.2. The
+  certificate callback copies the raw DER bytes for post-handshake validation/pinning/prompting before any
+  credentials are sent; the reader and writer switch to the TLS stream, and the inner auth + `SecurityResult` run
+  inside it. `TrySetReadTimeout` targets the raw TCP stream under the TLS wrapper.
+- ZRLE decoding: `HandleZrle` reads the 4-byte compressed length, feeds it to `ZlibStreamDecoder` (header only on
+  the first rectangle of the connection), and decodes 64x64 tiles on demand. `DeflateDecoder` is a self-contained
+  incremental RFC 1951 decoder (stored/fixed/dynamic blocks, canonical Huffman lookup tables, 32 KiB LZ77 window,
+  bit buffer retained across `Feed` calls) so sync-flushed chunks can be paused and resumed between rectangles
+  without threads or read-ahead deadlocks.
+- `RemoteView` copies the framebuffer into a `Format32bppRgb` bitmap, paints it (fit with high-quality bilinear
+  filtering or 1:1 with scrolling), and sends mouse/key events as RFB PointerEvent/KeyEvent messages.
+- Clipboard sync lives in `MainForm` and `RfbClient`: a 250 ms UI timer polls the local clipboard and sends
+  `ClientCutText` when the text differs from the shared baseline; `ServerCutText` updates the Windows clipboard
+  and that baseline in the same UI callback, so neither direction echoes. `SendClientCutText` encodes ISO-8859-1
+  and refuses payloads above 1 MiB. The two **Tools** checkboxes gate the receive callback and the poll timer;
+  **Send clipboard now** bypasses the timer once; re-enabling local send resets the baseline without sending.
+- The **Tools ▾** `ContextMenuStrip` replaced the Send keys button and hosts the new actions plus the Send keys
+  submenu. `AboutDialog` reads the version from the assembly (1.1.0.0); `Program` writes `--version`/`--help` to a
+  redirected or attached parent console, falling back to a dialog only when launched from Explorer.
+- There is no keyboard hook: the view handles `WM_KEYDOWN/WM_KEYUP/WM_SYSKEYDOWN/WM_SYSKEYUP` directly so
+  Tab/Enter/arrows/Alt combinations reach the remote server instead of moving focus locally. F11 is handled by
+  the form before the view sees it.

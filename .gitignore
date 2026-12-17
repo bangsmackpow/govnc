@@ -1,0 +1,5 @@
+tests/bin/
+tests/TestCert.cs
+artifacts/*.log
+artifacts/screenshots-test/
+*.user
