@@ -159,9 +159,10 @@ namespace GoVnc
     }
 
     /// <summary>
-    /// Minimal RFB 3.3 / 3.7 / 3.8 client. Supports security types None and
-    /// VNC Authentication, and the Raw, CopyRect, RRE and Hextile encodings
-    /// plus the DesktopSize (-223) and Cursor (-239) pseudo-encodings.
+    /// RFB 3.3 / 3.7 / 3.8 client. Supports security types None and VNC
+    /// Authentication plus VeNCrypt 0.2 over TLS 1.2 (X509Vnc, X509Plain and
+    /// X509None); the ZRLE, Hextile, CopyRect, RRE and Raw encodings; and the
+    /// DesktopSize (-223) and Cursor (-239) pseudo-encodings.
     /// The class is UI-agnostic: events are raised on the network thread.
     /// </summary>
     public sealed class RfbClient : IDisposable

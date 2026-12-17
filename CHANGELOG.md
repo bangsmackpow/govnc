@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to GoVNC are documented here.
+
+## [1.1.0] - 2026-12-17
+
+First public release.
+
+### Added
+
+- Single portable Windows executable (`dist/GoVNC.exe`, .NET Framework 4.8) with an `asInvoker` manifest:
+  no installer, no admin rights, no UAC elevation.
+- Classic RFB 3.3 / 3.7 / 3.8 client support for unauthenticated and VNC-password servers (TightVNC, TigerVNC,
+  UltraVNC style).
+- **ZRLE** framebuffer encoding (advertised first) with a self-contained incremental RFC 1951 DEFLATE decoder,
+  alongside Hextile, CopyRect, RRE and Raw, plus DesktopSize and Cursor pseudo-encodings.
+- **VeNCrypt 0.2 over TLS 1.2** (X509Vnc, X509Plain, X509None), certificate details prompt, SHA-256 fingerprint
+  pinning (`--tls-fingerprint`), session trust cache, and one-time fallback to classic auth when no usable
+  VeNCrypt subtype is offered.
+- Bidirectional plain-text clipboard sync with echo-loop protection, send/receive toggles, and **Send clipboard
+  now** (`--clipboard both|send|receive|off`).
+- **Auto-reconnect** with 1/2/4/8/15/30 s backoff, transient-error classification, in-memory credential reuse,
+  and Cancel support (`--reconnect` / `--no-reconnect`).
+- **View only** mode that blocks keyboard, mouse and wheel input (`--view-only`).
+- **Tools** menu consolidating screenshots, clipboard controls, view-only, auto-reconnect, the **Send keys**
+  submenu, screenshots folder shortcut, and **About GoVNC**.
+- Native-resolution PNG screenshots saved to `Pictures\GoVNC` (override with `GOVNC_SCREENSHOT_DIR`).
+- Status-bar telemetry (resolution, last encoding, TLS, fps, KB/s) and dynamic window title.
+- Monitor-aware borderless full screen (F11) with auto-hiding toolbar.
+- About dialog, `--version`, and console-aware `--help`.
+- MIT License and changelog.
+
+### Security
+
+- Credentials, trusted certificates and preferences exist in memory only for the current process; nothing is
+  written to disk.
+- Unsupported security types (anonymous TLS VeNCrypt subtypes, SASL, RealVNC RA2/account auth, Apple DH,
+  UltraVNC MS Logon) fail with clear messages.
+- The test suite's throwaway TLS certificate is generated locally by `tools\make-test-cert.ps1` and is
+  git-ignored (`tests\TestCert.cs`); no private key is stored in the repository.
+
+### Known limitations
+
+- Tight, TRLE, Zlib and JPEG encodings are not implemented; servers fall back to ZRLE/Hextile/Raw.
+- VeNCrypt anonymous-TLS subtypes (257-259) and SASL are not supported; TLS 1.2 only, no client certificates.
+- Clipboard sync is plain text, ISO-8859-1 on the wire, outgoing limit 1 MiB.
+- Saved connections/profiles and remembered preferences are not implemented yet.
+
+[1.1.0]: https://github.com/bangsmackpow/govnc/releases/tag/v1.1.0

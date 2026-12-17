@@ -6,8 +6,10 @@ It connects to classic VNC servers such as **TightVNC, TigerVNC and UltraVNC**, 
 
 **Repository:** https://github.com/bangsmackpow/govnc
 
-- **Deliverable:** [`dist/GoVNC.exe`](dist/GoVNC.exe) (version **1.1.0.0**, about 135 KB, single file) -
-  download it directly from the repository and run it; no installation needed.
+- **Download:** [GoVNC 1.1.0 release](https://github.com/bangsmackpow/govnc/releases/tag/v1.1.0) - `GoVNC.exe`
+  attached (134,656 bytes, SHA-256 `F14600F93FE80B0E6F7EFB16F0D2D7D09FE2F8DF3F939E8BC9F77357EE5296AF`).
+- **Source build:** [`dist/GoVNC.exe`](dist/GoVNC.exe) in the repository (version **1.1.0.0**, about 135 KB,
+  single file). Download and run it; no installation needed.
 - **Runtime:** .NET Framework 4.8, which is built into Windows 10 (1903+) and Windows 11. Nothing else to deploy.
 - **Elevation:** `asInvoker` manifest. Launched from a standard user account, the process token reports
   `TokenElevation = 0`.
@@ -245,9 +247,10 @@ directly to the internet.
 
 ## Build
 
-Requirements: Windows 10/11, Windows PowerShell 5.1+ (or PowerShell 7), and the C# compiler that ships with
-.NET Framework 4.x (`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`). No .NET SDK or NuGet packages
-are needed.
+Requirements: Windows 10/11 and the C# compiler that ships with .NET Framework 4.x
+(`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`). PowerShell 7 can run the scripts, but the `-Tests`
+build and `tools\make-test-cert.ps1` require **Windows PowerShell 5.1** (`powershell.exe`) for the PKI module's
+`New-SelfSignedCertificate`. No .NET SDK or NuGet packages are needed.
 
 ```powershell
 cd govnc
@@ -348,21 +351,24 @@ Screenshots from the last run are in `artifacts\` (`ui-01-empty.png` … `ui-18-
 
 **Testing status:** automated tests run against the in-repo RFC 6143/VeNCrypt mock server, which implements
 RFB 3.8, ZRLE, classic auth and a real TLS 1.2 handshake using a throwaway self-signed localhost certificate
-generated locally into the git-ignored `tests\TestCert.cs` (see Build above). The portable viewer has also been used successfully against a live
-VNC server for normal desktop sessions. Live compatibility with every TightVNC / TigerVNC / UltraVNC version and
-every VeNCrypt/ZRLE configuration has not been exhaustively tested; if a specific server behaves differently,
-please open an issue with the overlay message and server details.
+generated locally into the git-ignored `tests\TestCert.cs` (see Build above). The portable viewer has also been
+used successfully against a live VNC server for normal desktop sessions. Live compatibility with every TightVNC /
+TigerVNC / UltraVNC version and every VeNCrypt/ZRLE configuration has not been exhaustively tested; if a specific
+server behaves differently, please open an issue with the overlay message and server details.
 
 ## License
 
 GoVNC is released under the **MIT License**. See [LICENSE](LICENSE). You may use, modify and redistribute it
 (including commercially) provided the copyright notice and permission notice are included; the software is
-provided "as is", without warranty of any kind.
+provided "as is", without warranty of any kind. Release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## File map
 
 ```text
 govnc/
+  CHANGELOG.md              release history
+  LICENSE                   MIT License
+  README.md                 this documentation
   dist\GoVNC.exe            portable single-file viewer
   app.manifest              asInvoker, no uiAccess, DPI-aware, common controls v6
   assets\govnc.ico          embedded application icon
