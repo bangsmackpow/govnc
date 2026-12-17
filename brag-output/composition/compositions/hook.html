@@ -1,0 +1,375 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+    .scene-clip {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      background: var(--color-ground, #18181a);
+      font-family: var(--font-display, "Inter"), sans-serif;
+      color: var(--color-ink, #ebebf0);
+    }
+    .dots {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      background-image: radial-gradient(rgba(235, 235, 240, 0.07) 1px, transparent 1.2px);
+      background-size: 36px 36px;
+    }
+    .halo {
+      position: absolute;
+      z-index: 1;
+      left: 210px;
+      top: 30px;
+      width: 1500px;
+      height: 1050px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle,
+        rgba(79, 193, 255, 0.24) 0%,
+        rgba(79, 193, 255, 0.09) 38%,
+        rgba(79, 193, 255, 0) 70%
+      );
+      pointer-events: none;
+    }
+    .safe {
+      position: absolute;
+      z-index: 3;
+      left: 192px;
+      top: 108px;
+      width: 1536px;
+      height: 864px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 46px;
+    }
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .brand-icon {
+      width: 44px;
+      height: 44px;
+      display: block;
+    }
+    .brand-name {
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1;
+      color: var(--color-accent, #4fc1ff);
+    }
+    .brand-meta {
+      font-family: var(--font-mono, "JetBrains Mono"), monospace;
+      font-size: 30px;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      color: var(--color-muted, #969fac);
+    }
+    .headline {
+      position: absolute;
+      left: 0;
+      top: 74px;
+      display: flex;
+      align-items: baseline;
+      white-space: nowrap;
+      font-size: 92px;
+      font-weight: 800;
+      line-height: 1;
+      letter-spacing: -0.035em;
+      color: var(--color-ink, #ebebf0);
+    }
+    .headline .w {
+      display: inline-block;
+      margin-right: 0.22em;
+    }
+    .headline .w:last-child {
+      margin-right: 0;
+    }
+    .compare {
+      position: absolute;
+      left: 0;
+      top: 202px;
+      width: 1536px;
+      height: 522px;
+      display: flex;
+      gap: 40px;
+      align-items: stretch;
+    }
+    .file-card {
+      width: 720px;
+      height: 522px;
+      padding: 34px 36px 32px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      border-radius: 24px;
+      border: 1px solid #3a3d45;
+      background: var(--color-surface, #202024);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    }
+    .file-top {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+    .file-icon {
+      width: 78px;
+      height: 78px;
+      display: block;
+      flex: none;
+    }
+    .file-kicker {
+      font-family: var(--font-mono, "JetBrains Mono"), monospace;
+      font-size: 30px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      color: var(--color-accent, #4fc1ff);
+      line-height: 1;
+    }
+    .file-name {
+      margin-top: 7px;
+      font-size: 42px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1;
+      color: var(--color-ink, #ebebf0);
+    }
+    .file-num {
+      font-size: 146px;
+      font-weight: 900;
+      line-height: 0.92;
+      letter-spacing: -0.055em;
+      font-variant-numeric: tabular-nums;
+      color: #f5f7fa;
+      white-space: nowrap;
+    }
+    .file-bottom {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+    }
+    .unit {
+      font-size: 42px;
+      font-weight: 600;
+      line-height: 1;
+      letter-spacing: -0.01em;
+      color: var(--color-ink, #ebebf0);
+    }
+    .approx {
+      font-family: var(--font-mono, "JetBrains Mono"), monospace;
+      font-size: 36px;
+      font-weight: 600;
+      line-height: 1;
+      color: var(--color-accent, #4fc1ff);
+    }
+    .shot-card {
+      width: 776px;
+      height: 522px;
+      padding: 16px 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      border-radius: 24px;
+      border: 1px solid #3a3d45;
+      background: #141416;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    }
+    .shot-frame {
+      height: 422px;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #0c0d0f;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .shot-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .shot-meta {
+      height: 42px;
+      padding: 0 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .shot-label {
+      font-size: 34px;
+      font-weight: 600;
+      line-height: 1;
+      letter-spacing: -0.01em;
+      color: var(--color-ink, #ebebf0);
+      white-space: nowrap;
+    }
+    .shot-size {
+      font-family: var(--font-mono, "JetBrains Mono"), monospace;
+      font-size: 30px;
+      font-weight: 500;
+      line-height: 1;
+      color: var(--color-muted, #969fac);
+      white-space: nowrap;
+    }
+    .caption {
+      position: absolute;
+      left: 0;
+      top: 760px;
+      width: 1536px;
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: baseline;
+      font-size: 54px;
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      color: var(--color-ink, #ebebf0);
+      white-space: nowrap;
+    }
+    .caption .cw {
+      display: inline-block;
+      margin-right: 0.22em;
+    }
+    .caption .cw:last-child {
+      margin-right: 0;
+    }
+    .caption .hi {
+      color: var(--color-accent, #4fc1ff);
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-hook" data-width="1920" data-height="1080">
+    <div id="s1-clip" class="clip scene-clip" data-start="0" data-duration="4.75" data-track-index="1">
+      <div class="dots" data-layout-ignore></div>
+      <div id="s1-halo" class="halo" data-layout-ignore></div>
+
+      <div id="s1-safe" class="safe">
+        <div class="brand">
+          <div class="brand-left">
+            <img class="brand-icon" src="assets/icon.png" alt="" />
+            <span class="brand-name">GoVNC</span>
+          </div>
+          <span class="brand-meta">PORTABLE VNC VIEWER</span>
+        </div>
+
+        <div id="s1-headline" class="headline">
+          <span class="w">A</span><span class="w">full</span><span class="w">VNC</span
+          ><span class="w">viewer.</span>
+        </div>
+
+        <div class="compare">
+          <div id="s1-file" class="file-card">
+            <div class="file-top">
+              <img class="file-icon" src="assets/icon-card.png" alt="" />
+              <div>
+                <div class="file-kicker">SINGLE EXE</div>
+                <div class="file-name">GoVNC.exe</div>
+              </div>
+            </div>
+            <div class="file-num">134,656</div>
+            <div class="file-bottom">
+              <span class="unit">bytes</span>
+              <span class="approx">≈ 135 KB</span>
+            </div>
+          </div>
+
+          <div id="s1-shot" class="shot-card">
+            <div class="shot-frame">
+              <img src="assets/screenshots/ui-11-vencrypt.png" alt="GoVNC window connected over VeNCrypt/TLS with ZRLE" />
+            </div>
+            <div class="shot-meta">
+              <span class="shot-label">One GoVNC screenshot</span>
+              <span class="shot-size">205,688 bytes</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="s1-caption" class="caption">
+          <span class="cw">Smaller</span><span class="cw">than</span><span class="cw">one</span
+          ><span class="cw">of</span><span class="cw">its</span><span class="cw">own</span
+          ><span class="cw hi">screenshots.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+      const tl = gsap.timeline({ paused: true });
+
+      // Audio-reactive halo: RMS envelope at 10 Hz from assets/audio-data.json (first 22.6 s)
+      const ENV = [0.78,0.21,0.21,0.39,0.37,0.25,0.16,0.41,0.25,0.17,0.32,0.34,0.17,0.21,0.33,0.19,0.62,0.24,0.2,0.35,0.15,0.78,0.27,0.26,0.43,0.38,0.23,0.2,0.41,0.22,0.14,0.29,0.37,0.13,0.11,0.28,0.14,0.75,0.28,0.16,0.1,0.14,0.72,0.44,0.44,0.54,0.46,0.38,0.3,0.47,0.44,0.3,0.4,0.4,0.25,0.23,0.39,0.29,0.79,0.29,0.26,0.42,0.21,0.61,0.32,0.35,0.48,0.47,0.36,0.21,0.44,0.3,0.27,0.37,0.45,0.31,0.2,0.33,0.18,0.83,0.25,0.17,0.43,0.21,0.44,0.19,0.27,0.33,0.3,0.21,0.22,0.38,0.25,0.13,0.34,0.48,0.16,0.09,0.33,0.23,0.78,0.24,0.21,0.4,0.2,0.12,0.41,0.4,0.51,0.4,0.32,0.23,0.43,0.34,0.24,0.38,0.68,0.25,0.22,0.36,0.27,0.76,0.36,0.27,0.2,0.2,0.12,0.31,0.37,0.47,0.37,0.3,0.31,0.38,0.35,0.21,0.34,0.67,0.21,0.14,0.35,0.24,0.72,0.27,0.2,0.4,0.23,0.12,0.32,0.46,0.55,0.42,0.49,0.2,0.41,0.29,0.17,0.34,0.43,0.3,0.18,0.34,0.18,0.31,0.28,0.12,0.44,0.27,0.11,0.42,0.39,0.36,0.32,0.34,0.5,0.4,0.33,0.29,0.51,0.91,0.37,0.33,0.46,0.36,0.47,0.39,0.39,0.46,0.36,0.26,0.3,0.38,0.38,0.45,0.45,0.58,0.4,0.41,0.51,0.56,0.86,0.5,0.56,0.54,0.46,0.4,0.41,0.4,0.59,0.53,0.52,0.41,0.49,0.44,0.5,0.44,0.67,0.37,0.42,0.46,0.55,0.86,0.5,0.47,0.59,0.5];
+      const S_START = 0;
+      const S_END = 4.75;
+      const baseOp = 0.12;
+      const ampOp = 0.2;
+      const baseSc = 0.98;
+      const ampSc = 0.035;
+      const startIdx = Math.round(S_START * 10);
+      const endIdx = Math.min(Math.round(S_END * 10), ENV.length);
+      tl.set("#s1-halo", { opacity: baseOp + ENV[startIdx] * ampOp, scale: baseSc + ENV[startIdx] * ampSc }, 0);
+      for (let i = startIdx + 1; i < endIdx; i++) {
+        tl.to(
+          "#s1-halo",
+          {
+            opacity: baseOp + ENV[i] * ampOp,
+            scale: baseSc + ENV[i] * ampSc,
+            duration: 0.1,
+            ease: "none",
+          },
+          i / 10 - S_START,
+        );
+      }
+
+      // Headline: per-word soft blur-in
+      tl.fromTo(
+        "#s1-headline .w",
+        { opacity: 0, filter: "blur(8px)" },
+        { opacity: 1, filter: "blur(0px)", duration: 0.18, stagger: 0.06, ease: "power2.out" },
+        0.0,
+      );
+
+      // beat-locked: 1.07s — the 134,656-byte file card slams in on the strongest opening beat
+      tl.fromTo(
+        "#s1-file",
+        { opacity: 0, y: 34, scale: 0.95, filter: "blur(10px)" },
+        { opacity: 1, y: 0, scale: 1, filter: "blur(0px)", duration: 0.42, ease: "expo.out" },
+        1.07,
+      );
+
+      // beat-grid: screenshot card slides in at 2.12s under the caption
+      tl.fromTo(
+        "#s1-shot",
+        { opacity: 0, x: 80, rotate: 1.4, filter: "blur(8px)" },
+        { opacity: 1, x: 0, rotate: 0, filter: "blur(0px)", duration: 0.44, ease: "power4.out" },
+        2.12,
+      );
+
+      // Caption: per-word soft blur-in, holds cleanly for reading
+      tl.fromTo(
+        "#s1-caption .cw",
+        { opacity: 0, filter: "blur(7px)" },
+        { opacity: 1, filter: "blur(0px)", duration: 0.18, stagger: 0.055, ease: "power2.out" },
+        2.12,
+      );
+
+      // Clean exit before the reveal scene
+      tl.fromTo(
+        "#s1-safe",
+        { opacity: 1, y: 0, filter: "blur(0px)" },
+        { opacity: 0, y: -22, filter: "blur(8px)", duration: 0.33, ease: "power2.in" },
+        4.40,
+      );
+
+      window.__timelines["scene-hook"] = tl;
+    </script>
+</template>

@@ -1,0 +1,279 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+    .scene-clip {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      background: var(--color-ground, #18181a);
+      font-family: var(--font-display, "Inter"), sans-serif;
+      color: var(--color-ink, #ebebf0);
+    }
+    .dots {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      background-image: radial-gradient(rgba(235, 235, 240, 0.07) 1px, transparent 1.2px);
+      background-size: 36px 36px;
+    }
+    .halo {
+      position: absolute;
+      z-index: 1;
+      left: 20px;
+      top: 100px;
+      width: 1300px;
+      height: 1050px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle,
+        rgba(79, 193, 255, 0.24) 0%,
+        rgba(79, 193, 255, 0.09) 38%,
+        rgba(79, 193, 255, 0) 70%
+      );
+      pointer-events: none;
+    }
+    .safe {
+      position: absolute;
+      z-index: 3;
+      left: 192px;
+      top: 108px;
+      width: 1536px;
+      height: 864px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 46px;
+    }
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .brand-icon {
+      width: 44px;
+      height: 44px;
+      display: block;
+    }
+    .brand-name {
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1;
+      color: var(--color-accent, #4fc1ff);
+    }
+    .brand-meta {
+      font-family: var(--font-mono, "JetBrains Mono"), monospace;
+      font-size: 30px;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      color: var(--color-muted, #969fac);
+    }
+    .title {
+      position: absolute;
+      left: 0;
+      top: 92px;
+      display: flex;
+      align-items: baseline;
+      white-space: nowrap;
+      font-size: 72px;
+      font-weight: 800;
+      line-height: 1;
+      letter-spacing: -0.035em;
+      color: var(--color-ink, #ebebf0);
+    }
+    .title .tw {
+      display: inline-block;
+      margin-right: 0.22em;
+    }
+    .title .tw:last-child {
+      margin-right: 0;
+    }
+    .title .accent {
+      color: var(--color-accent, #4fc1ff);
+    }
+    .shot {
+      position: absolute;
+      left: 0;
+      top: 208px;
+      width: 860px;
+      z-index: 2;
+      padding: 14px;
+      border-radius: 22px;
+      border: 1px solid #3a3d45;
+      background: #141416;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.42);
+    }
+    .shot img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 12px;
+    }
+    .features {
+      position: absolute;
+      left: 900px;
+      top: 224px;
+      width: 636px;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      gap: 26px;
+    }
+    .feature {
+      display: grid;
+      grid-template-columns: 56px 1fr;
+      column-gap: 16px;
+      min-height: 118px;
+      padding-left: 24px;
+      border-left: 2px solid #2e5268;
+    }
+    .idx {
+      padding-top: 7px;
+      font-family: var(--font-mono, "JetBrains Mono"), monospace;
+      font-size: 32px;
+      font-weight: 600;
+      line-height: 1;
+      color: var(--color-accent, #4fc1ff);
+    }
+    .ftitle {
+      font-size: 44px;
+      font-weight: 700;
+      line-height: 1.1;
+      letter-spacing: -0.025em;
+      color: var(--color-ink, #ebebf0);
+      white-space: nowrap;
+    }
+    .fdesc {
+      margin-top: 10px;
+      font-size: 34px;
+      font-weight: 400;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+      color: #b4bcc8;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-tools" data-width="1920" data-height="1080">
+    <div id="s4-clip" class="clip scene-clip" data-start="0" data-duration="4.73" data-track-index="1">
+      <div class="dots" data-layout-ignore></div>
+      <div id="s4-halo" class="halo" data-layout-ignore></div>
+
+      <div id="s4-safe" class="safe">
+        <div class="brand">
+          <div class="brand-left">
+            <img class="brand-icon" src="assets/icon.png" alt="" />
+            <span class="brand-name">GoVNC</span>
+          </div>
+          <span class="brand-meta">TOOLS · CLIPBOARD · VIEW ONLY</span>
+        </div>
+
+        <div id="s4-title" class="title">
+          <span class="tw">Small.</span><span class="tw accent">Not</span><span class="tw">bare-bones.</span>
+        </div>
+
+        <div id="s4-shot" class="shot">
+          <img src="assets/screenshots/ui-18-view-only.png" alt="GoVNC in view-only mode with amber status bar" />
+        </div>
+
+        <div class="features">
+          <div id="s4-row1" class="feature">
+            <div class="idx">01</div>
+            <div>
+              <div class="ftitle">Bidirectional clipboard</div>
+              <div class="fdesc">Plain text, both ways.</div>
+            </div>
+          </div>
+          <div id="s4-row2" class="feature">
+            <div class="idx">02</div>
+            <div>
+              <div class="ftitle">Auto-reconnect</div>
+              <div class="fdesc">Retries after unexpected drops.</div>
+            </div>
+          </div>
+          <div id="s4-row3" class="feature">
+            <div class="idx">03</div>
+            <div>
+              <div class="ftitle">View only</div>
+              <div class="fdesc">Blocks keyboard, mouse and wheel.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    const ENV = [0.78,0.21,0.21,0.39,0.37,0.25,0.16,0.41,0.25,0.17,0.32,0.34,0.17,0.21,0.33,0.19,0.62,0.24,0.2,0.35,0.15,0.78,0.27,0.26,0.43,0.38,0.23,0.2,0.41,0.22,0.14,0.29,0.37,0.13,0.11,0.28,0.14,0.75,0.28,0.16,0.1,0.14,0.72,0.44,0.44,0.54,0.46,0.38,0.3,0.47,0.44,0.3,0.4,0.4,0.25,0.23,0.39,0.29,0.79,0.29,0.26,0.42,0.21,0.61,0.32,0.35,0.48,0.47,0.36,0.21,0.44,0.3,0.27,0.37,0.45,0.31,0.2,0.33,0.18,0.83,0.25,0.17,0.43,0.21,0.44,0.19,0.27,0.33,0.3,0.21,0.22,0.38,0.25,0.13,0.34,0.48,0.16,0.09,0.33,0.23,0.78,0.24,0.21,0.4,0.2,0.12,0.41,0.4,0.51,0.4,0.32,0.23,0.43,0.34,0.24,0.38,0.68,0.25,0.22,0.36,0.27,0.76,0.36,0.27,0.2,0.2,0.12,0.31,0.37,0.47,0.37,0.3,0.31,0.38,0.35,0.21,0.34,0.67,0.21,0.14,0.35,0.24,0.72,0.27,0.2,0.4,0.23,0.12,0.32,0.46,0.55,0.42,0.49,0.2,0.41,0.29,0.17,0.34,0.43,0.3,0.18,0.34,0.18,0.31,0.28,0.12,0.44,0.27,0.11,0.42,0.39,0.36,0.32,0.34,0.5,0.4,0.33,0.29,0.51,0.91,0.37,0.33,0.46,0.36,0.47,0.39,0.39,0.46,0.36,0.26,0.3,0.38,0.38,0.45,0.45,0.58,0.4,0.41,0.51,0.56,0.86,0.5,0.56,0.54,0.46,0.4,0.41,0.4,0.59,0.53,0.52,0.41,0.49,0.44,0.5,0.44,0.67,0.37,0.42,0.46,0.55,0.86,0.5,0.47,0.59,0.5];
+    const S_START = 13.18;
+    const S_END = 17.91;
+    const baseOp = 0.14;
+    const ampOp = 0.16;
+    const baseSc = 0.98;
+    const ampSc = 0.025;
+    const startIdx = Math.round(S_START * 10);
+    const endIdx = Math.min(Math.round(S_END * 10), ENV.length);
+    tl.set("#s4-halo", { opacity: baseOp + ENV[startIdx] * ampOp, scale: baseSc + ENV[startIdx] * ampSc }, 0);
+    for (let i = startIdx + 1; i < endIdx; i++) {
+      tl.to(
+        "#s4-halo",
+        {
+          opacity: baseOp + ENV[i] * ampOp,
+          scale: baseSc + ENV[i] * ampSc,
+          duration: 0.1,
+          ease: "none",
+        },
+        i / 10 - S_START,
+      );
+    }
+
+    tl.fromTo(
+      "#s4-title .tw",
+      { opacity: 0, filter: "blur(8px)" },
+      { opacity: 1, filter: "blur(0px)", duration: 0.18, stagger: 0.06, ease: "power2.out" },
+      0.04,
+    );
+
+    tl.fromTo(
+      "#s4-shot",
+      { opacity: 0, x: -70, scale: 0.97, filter: "blur(10px)" },
+      { opacity: 1, x: 0, scale: 1, filter: "blur(0px)", duration: 0.46, ease: "power4.out" },
+      0.02,
+    );
+
+    // beat-grid: feature row 1 at 13.70s, row 2 at 14.22s, row 3 at 14.76s
+    tl.fromTo(
+      "#s4-row1",
+      { opacity: 0, x: 36, filter: "blur(6px)" },
+      { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.22, ease: "power3.out" },
+      0.52,
+    );
+    tl.fromTo(
+      "#s4-row2",
+      { opacity: 0, x: 36, filter: "blur(6px)" },
+      { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.22, ease: "power3.out" },
+      1.04,
+    );
+    tl.fromTo(
+      "#s4-row3",
+      { opacity: 0, x: 36, filter: "blur(6px)" },
+      { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.22, ease: "power3.out" },
+      1.58,
+    );
+
+    tl.fromTo(
+      "#s4-safe",
+      { opacity: 1, y: 0, filter: "blur(0px)" },
+      { opacity: 0, y: -22, filter: "blur(8px)", duration: 0.33, ease: "power2.in" },
+      4.38,
+    );
+
+    window.__timelines["scene-tools"] = tl;
+  </script>
+</template>

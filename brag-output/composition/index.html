@@ -1,0 +1,251 @@
+<!doctype html>
+<html
+  lang="en"
+  data-resolution="landscape"
+  data-composition-variables='[
+    {"id":"color-ground","type":"color","label":"Background","default":"#18181A"},
+    {"id":"color-surface","type":"color","label":"Card surface","default":"#202024"},
+    {"id":"color-ink","type":"color","label":"Text","default":"#EBEBF0"},
+    {"id":"color-muted","type":"color","label":"Muted text","default":"#969FAC"},
+    {"id":"color-accent","type":"color","label":"Accent cyan","default":"#4FC1FF"},
+    {"id":"color-amber","type":"color","label":"View-only amber","default":"#FFC464"},
+    {"id":"font-display","type":"string","label":"Display font","default":"Inter"},
+    {"id":"font-mono","type":"string","label":"Mono font","default":"JetBrains Mono"}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="assets/gsap.min.js"></script>
+    <style>
+      :root {
+        --color-ground: #18181a;
+        --color-surface: #202024;
+        --color-bar: #252526;
+        --color-panel: #1b1b1e;
+        --color-ink: #ebebf0;
+        --color-muted: #969fac;
+        --color-accent: #4fc1ff;
+        --color-blue: #0e639c;
+        --color-amber: #ffc464;
+        --color-line: #484850;
+        --font-display: Inter, sans-serif;
+        --font-mono: "JetBrains Mono", monospace;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--color-ground);
+      }
+      body {
+        color: var(--color-ink);
+        font-family: var(--font-display), sans-serif;
+      }
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--color-ground);
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="22.6"
+      data-width="1920"
+      data-height="1080"
+    >
+      <!-- 01 · Hook: a full VNC viewer in 134,656 bytes -->
+      <div
+        id="scene-hook"
+        data-composition-id="scene-hook"
+        data-composition-src="compositions/hook.html"
+        data-start="0"
+        data-duration="4.75"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- 02 · Reveal: one EXE, no installer, no admin, no UAC -->
+      <div
+        id="scene-reveal"
+        data-composition-id="scene-reveal"
+        data-composition-src="compositions/reveal.html"
+        data-start="4.75"
+        data-duration="4.21"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- 03 · Security: ZRLE + VeNCrypt/TLS 1.2 -->
+      <div
+        id="scene-security"
+        data-composition-id="scene-security"
+        data-composition-src="compositions/security.html"
+        data-start="8.96"
+        data-duration="4.22"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- 04 · Tools: clipboard, auto-reconnect, view only -->
+      <div
+        id="scene-tools"
+        data-composition-id="scene-tools"
+        data-composition-src="compositions/tools.html"
+        data-start="13.18"
+        data-duration="4.73"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- 05 · Outro: GoVNC + repo URL -->
+      <div
+        id="scene-outro"
+        data-composition-id="scene-outro"
+        data-composition-src="compositions/outro.html"
+        data-start="17.91"
+        data-duration="4.69"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- Music bed: Happy Beats / Business Moves Vol. 9 by Sascha Ende (CC BY 4.0) -->
+      <audio
+        id="bg-music"
+        data-start="0"
+        data-duration="22.6"
+        data-track-index="10"
+        data-volume="0.35"
+        data-fade-in="0.15"
+        data-fade-out="0.8"
+        src="assets/music/happy-beats-business-moves-vol-9-by-ende-dot-app.mp3"
+      ></audio>
+
+      <!-- SFX lane: one shared lane, no overlaps -->
+      <audio
+        id="sfx-bytes"
+        data-start="1.07"
+        data-duration="0.18"
+        data-track-index="11"
+        data-volume="0.70"
+        src="assets/sfx/impact/impactSoft_medium_001.ogg"
+      ></audio>
+      <audio
+        id="sfx-shot"
+        data-start="2.12"
+        data-duration="0.19"
+        data-track-index="11"
+        data-volume="0.58"
+        src="assets/sfx/interface/drop_002.ogg"
+      ></audio>
+      <audio
+        id="sfx-ui"
+        data-start="4.75"
+        data-duration="0.11"
+        data-track-index="11"
+        data-volume="0.62"
+        src="assets/sfx/interface/drop_001.ogg"
+      ></audio>
+      <audio
+        id="sfx-claim1"
+        data-start="5.80"
+        data-duration="0.02"
+        data-track-index="11"
+        data-volume="0.55"
+        src="assets/sfx/interface/click_003.ogg"
+      ></audio>
+      <audio
+        id="sfx-claim2"
+        data-start="6.34"
+        data-duration="0.02"
+        data-track-index="11"
+        data-volume="0.60"
+        src="assets/sfx/interface/click_002.ogg"
+      ></audio>
+      <audio
+        id="sfx-claim3"
+        data-start="6.86"
+        data-duration="0.02"
+        data-track-index="11"
+        data-volume="0.60"
+        src="assets/sfx/interface/click_005.ogg"
+      ></audio>
+      <audio
+        id="sfx-tls"
+        data-start="10.54"
+        data-duration="0.14"
+        data-track-index="11"
+        data-volume="0.70"
+        src="assets/sfx/impact/impactSoft_medium_002.ogg"
+      ></audio>
+      <audio
+        id="sfx-row1"
+        data-start="13.70"
+        data-duration="0.11"
+        data-track-index="11"
+        data-volume="0.55"
+        src="assets/sfx/interface/drop_001.ogg"
+      ></audio>
+      <audio
+        id="sfx-row2"
+        data-start="14.22"
+        data-duration="0.19"
+        data-track-index="11"
+        data-volume="0.55"
+        src="assets/sfx/interface/drop_002.ogg"
+      ></audio>
+      <audio
+        id="sfx-row3"
+        data-start="14.76"
+        data-duration="0.19"
+        data-track-index="11"
+        data-volume="0.58"
+        src="assets/sfx/interface/drop_003.ogg"
+      ></audio>
+      <audio
+        id="sfx-logo"
+        data-start="18.44"
+        data-duration="0.12"
+        data-track-index="11"
+        data-volume="0.60"
+        src="assets/sfx/interface/bong_001.ogg"
+      ></audio>
+      <audio
+        id="sfx-url"
+        data-start="20.53"
+        data-duration="1.48"
+        data-track-index="11"
+        data-volume="0.50"
+        src="assets/sfx/impact/impactBell_heavy_000.ogg"
+      ></audio>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

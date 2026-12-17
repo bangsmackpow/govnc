@@ -1,0 +1,2 @@
+A full VNC viewer in 135 KB — smaller than one of its own screenshots. One EXE, no installer, no admin, no UAC; ZRLE, VeNCrypt/TLS, clipboard sync, auto-reconnect and view-only: https://github.com/bangsmackpow/govnc
+Music: Sascha Ende, ende.app (CC BY 4.0).

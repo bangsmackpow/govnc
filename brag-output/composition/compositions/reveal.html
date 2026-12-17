@@ -1,0 +1,271 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+    .scene-clip {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      background: var(--color-ground, #18181a);
+      font-family: var(--font-display, "Inter"), sans-serif;
+      color: var(--color-ink, #ebebf0);
+    }
+    .dots {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      background-image: radial-gradient(rgba(235, 235, 240, 0.07) 1px, transparent 1.2px);
+      background-size: 36px 36px;
+    }
+    .halo {
+      position: absolute;
+      z-index: 1;
+      left: 620px;
+      top: 20px;
+      width: 1350px;
+      height: 1050px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle,
+        rgba(79, 193, 255, 0.26) 0%,
+        rgba(79, 193, 255, 0.1) 38%,
+        rgba(79, 193, 255, 0) 70%
+      );
+      pointer-events: none;
+    }
+    .safe {
+      position: absolute;
+      z-index: 3;
+      left: 192px;
+      top: 108px;
+      width: 1536px;
+      height: 864px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 46px;
+    }
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .brand-icon {
+      width: 44px;
+      height: 44px;
+      display: block;
+    }
+    .brand-name {
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1;
+      color: var(--color-accent, #4fc1ff);
+    }
+    .brand-meta {
+      font-family: var(--font-mono, "JetBrains Mono"), monospace;
+      font-size: 30px;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      color: var(--color-muted, #969fac);
+    }
+    .copy {
+      position: absolute;
+      left: 0;
+      top: 150px;
+      width: 680px;
+      z-index: 2;
+    }
+    .kicker {
+      font-family: var(--font-mono, "JetBrains Mono"), monospace;
+      font-size: 32px;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      color: var(--color-accent, #4fc1ff);
+      line-height: 1;
+    }
+    .headline {
+      margin-top: 16px;
+      font-size: 124px;
+      font-weight: 900;
+      line-height: 0.92;
+      letter-spacing: -0.045em;
+      color: var(--color-ink, #ebebf0);
+      white-space: nowrap;
+    }
+    .headline .accent {
+      color: var(--color-accent, #4fc1ff);
+    }
+    .claims {
+      margin-top: 44px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .claim {
+      font-size: 54px;
+      font-weight: 700;
+      line-height: 1.1;
+      letter-spacing: -0.025em;
+      color: var(--color-ink, #ebebf0);
+      white-space: nowrap;
+    }
+    .claim .dot {
+      color: var(--color-accent, #4fc1ff);
+    }
+    .pill {
+      margin-top: 36px;
+      display: inline-flex;
+      align-items: center;
+      padding: 14px 22px;
+      border-radius: 999px;
+      border: 1px solid #2e5268;
+      background: #12232d;
+      color: #c7eaff;
+      font-size: 32px;
+      font-weight: 600;
+      line-height: 1;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+    .shot {
+      position: absolute;
+      left: 716px;
+      top: 132px;
+      width: 820px;
+      z-index: 2;
+      padding: 14px;
+      border-radius: 22px;
+      border: 1px solid #3a3d45;
+      background: #141416;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.42);
+    }
+    .shot img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 12px;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-reveal" data-width="1920" data-height="1080">
+    <div id="s2-clip" class="clip scene-clip" data-start="0" data-duration="4.21" data-track-index="1">
+      <div class="dots" data-layout-ignore></div>
+      <div id="s2-halo" class="halo" data-layout-ignore></div>
+
+      <div id="s2-safe" class="safe">
+        <div class="brand">
+          <div class="brand-left">
+            <img class="brand-icon" src="assets/icon.png" alt="" />
+            <span class="brand-name">GoVNC</span>
+          </div>
+          <span class="brand-meta">SINGLE EXE · 135 KB</span>
+        </div>
+
+        <div class="copy">
+          <div id="s2-kicker" class="kicker">INTRODUCING</div>
+          <div id="s2-headline" class="headline">One <span class="accent">EXE.</span></div>
+          <div class="claims">
+            <div id="s2-claim1" class="claim">No installer<span class="dot">.</span></div>
+            <div id="s2-claim2" class="claim">No admin<span class="dot">.</span></div>
+            <div id="s2-claim3" class="claim">No UAC<span class="dot">.</span></div>
+          </div>
+          <div id="s2-pill" class="pill">Runs on built-in .NET Framework 4.8</div>
+        </div>
+
+        <div id="s2-shot" class="shot">
+          <img src="assets/screenshots/ui-11-vencrypt.png" alt="GoVNC window connected over VeNCrypt/TLS with ZRLE" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+      const tl = gsap.timeline({ paused: true });
+
+      // Audio-reactive halo: RMS envelope from assets/audio-data.json
+      const ENV = [0.78,0.21,0.21,0.39,0.37,0.25,0.16,0.41,0.25,0.17,0.32,0.34,0.17,0.21,0.33,0.19,0.62,0.24,0.2,0.35,0.15,0.78,0.27,0.26,0.43,0.38,0.23,0.2,0.41,0.22,0.14,0.29,0.37,0.13,0.11,0.28,0.14,0.75,0.28,0.16,0.1,0.14,0.72,0.44,0.44,0.54,0.46,0.38,0.3,0.47,0.44,0.3,0.4,0.4,0.25,0.23,0.39,0.29,0.79,0.29,0.26,0.42,0.21,0.61,0.32,0.35,0.48,0.47,0.36,0.21,0.44,0.3,0.27,0.37,0.45,0.31,0.2,0.33,0.18,0.83,0.25,0.17,0.43,0.21,0.44,0.19,0.27,0.33,0.3,0.21,0.22,0.38,0.25,0.13,0.34,0.48,0.16,0.09,0.33,0.23,0.78,0.24,0.21,0.4,0.2,0.12,0.41,0.4,0.51,0.4,0.32,0.23,0.43,0.34,0.24,0.38,0.68,0.25,0.22,0.36,0.27,0.76,0.36,0.27,0.2,0.2,0.12,0.31,0.37,0.47,0.37,0.3,0.31,0.38,0.35,0.21,0.34,0.67,0.21,0.14,0.35,0.24,0.72,0.27,0.2,0.4,0.23,0.12,0.32,0.46,0.55,0.42,0.49,0.2,0.41,0.29,0.17,0.34,0.43,0.3,0.18,0.34,0.18,0.31,0.28,0.12,0.44,0.27,0.11,0.42,0.39,0.36,0.32,0.34,0.5,0.4,0.33,0.29,0.51,0.91,0.37,0.33,0.46,0.36,0.47,0.39,0.39,0.46,0.36,0.26,0.3,0.38,0.38,0.45,0.45,0.58,0.4,0.41,0.51,0.56,0.86,0.5,0.56,0.54,0.46,0.4,0.41,0.4,0.59,0.53,0.52,0.41,0.49,0.44,0.5,0.44,0.67,0.37,0.42,0.46,0.55,0.86,0.5,0.47,0.59,0.5];
+      const S_START = 4.75;
+      const S_END = 8.96;
+      const baseOp = 0.12;
+      const ampOp = 0.18;
+      const baseSc = 0.98;
+      const ampSc = 0.03;
+      const startIdx = Math.round(S_START * 10);
+      const endIdx = Math.min(Math.round(S_END * 10), ENV.length);
+      tl.set("#s2-halo", { opacity: baseOp + ENV[startIdx] * ampOp, scale: baseSc + ENV[startIdx] * ampSc }, 0);
+      for (let i = startIdx + 1; i < endIdx; i++) {
+        tl.to(
+          "#s2-halo",
+          {
+            opacity: baseOp + ENV[i] * ampOp,
+            scale: baseSc + ENV[i] * ampSc,
+            duration: 0.1,
+            ease: "none",
+          },
+          i / 10 - S_START,
+        );
+      }
+
+      tl.fromTo(
+        "#s2-kicker",
+        { opacity: 0, x: -20 },
+        { opacity: 1, x: 0, duration: 0.28, ease: "power2.out" },
+        0.06,
+      );
+
+      tl.fromTo(
+        "#s2-headline",
+        { opacity: 0, scale: 0.94, filter: "blur(12px)" },
+        { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.38, ease: "expo.out" },
+        0.12,
+      );
+
+      tl.fromTo(
+        "#s2-shot",
+        { opacity: 0, x: 80, scale: 0.97, filter: "blur(10px)" },
+        { opacity: 1, x: 0, scale: 1, filter: "blur(0px)", duration: 0.48, ease: "power4.out" },
+        0.0,
+      );
+
+      // beat-grid: three claim lines at 5.80s, 6.34s, 6.86s — then the full stack holds
+      tl.fromTo(
+        "#s2-claim1",
+        { opacity: 0, y: 16, filter: "blur(6px)" },
+        { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.2, ease: "power3.out" },
+        1.05,
+      );
+      tl.fromTo(
+        "#s2-claim2",
+        { opacity: 0, y: 16, filter: "blur(6px)" },
+        { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.2, ease: "power3.out" },
+        1.59,
+      );
+      tl.fromTo(
+        "#s2-claim3",
+        { opacity: 0, y: 16, filter: "blur(6px)" },
+        { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.2, ease: "power3.out" },
+        2.11,
+      );
+
+      tl.fromTo(
+        "#s2-pill",
+        { opacity: 0, y: 14 },
+        { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" },
+        0.72,
+      );
+
+      tl.fromTo(
+        "#s2-safe",
+        { opacity: 1, y: 0, filter: "blur(0px)" },
+        { opacity: 0, y: -22, filter: "blur(8px)", duration: 0.33, ease: "power2.in" },
+        3.86,
+      );
+
+      window.__timelines["scene-reveal"] = tl;
+    </script>
+</template>
