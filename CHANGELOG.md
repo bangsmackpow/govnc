@@ -2,6 +2,26 @@
 
 All notable changes to GoVNC are documented here.
 
+## [1.3.5] - 2026-12-18
+
+### Added
+
+- **On-demand GoVNC server (`GoVNCServer.exe`, `server/`)**: headless RFB 3.8 server for active Windows interactive sessions, launched per remote session with no listening TCP port and an outbound WebSocket relay connection (`GOVNC_RELAY_URL` / `GOVNC_RELAY_AUTH`).
+  - GDI virtual-screen capture on a dedicated MTA thread that follows the active input desktop (`Default` / `Winlogon`), with preflight capture and diagnostics before the relay connects.
+  - ZRLE framebuffer encoding (64x64 TRLE tiles plus connection-wide DEFLATE stream with sync flush; Raw fallback), RFB Cursor (`-239`) shape updates, and event-driven dirty-tile updates.
+  - UTF-8 clipboard negotiation via the `-31001` pseudo-encoding with ISO-8859-1 fallback, 1 MiB byte limit, clipboard contention retry, and clipboard sync paused on secure/locked desktops.
+  - Dedicated input thread that attaches to the active input desktop and injects input with `SendInput`, including `KEYEVENTF_UNICODE` for plain/Unicode text, a lock-screen-safe mouse path, and Ctrl+Alt+Del forwarding to an optional SYSTEM/Session-0 SAS bridge event (`GOVNC_SAS_EVENT`, default `Global\OpenRMM-GoVNC-SAS`) or direct `SendSAS(FALSE)` fallback.
+  - Session stats and diagnostics written to `GOVNC_LOG`; printable key values are never logged.
+- **Viewer relay transport**: `--relay <ws|wss-url>` connects through a WebSocket binary stream (`src/WsStream.cs`) instead of TCP, with clear retryable/non-retryable relay errors and client logging to `%TEMP%\OpenRMM-GoVNC.log` (or `GOVNC_CLIENT_LOG`).
+- **`govnc://` URL handler**: the viewer expands `govnc://connect?relay=...` URIs and registers the per-user handler in HKCU (convenience; no admin rights), with `--register-protocol` for explicit registration.
+- **UTF-8 clipboard**: viewer advertises the `-31001` UTF-8 clipboard capability alongside the existing encodings and negotiates it with 1.3+ servers, falling back to ISO-8859-1 for classic servers.
+
+### Changed
+
+- `build.ps1` now builds both `dist\GoVNC.exe` and `dist\GoVNCServer.exe`.
+- Protocol tests updated for the advertised `-31001` clipboard capability.
+- Clipboard size checks count UTF-8 bytes when negotiated.
+
 ## [1.1.0] - 2026-12-17
 
 First public release.

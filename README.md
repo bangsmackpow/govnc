@@ -1,19 +1,22 @@
 # GoVNC
 
-A small, portable Windows VNC viewer: **one EXE, no installer, no admin rights, no UAC prompt**.
-It connects to classic VNC servers such as **TightVNC, TigerVNC and UltraVNC**, with **ZRLE** compression and
-**VeNCrypt/TLS** encryption when the server offers them.
+A small, portable Windows VNC viewer plus an on-demand VNC server: **single EXEs, no installer,
+no admin rights, no UAC prompt**. The viewer connects to classic VNC servers such as **TightVNC,
+TigerVNC and UltraVNC**, with **ZRLE** compression and **VeNCrypt/TLS** encryption when the server
+offers them. The new `GoVNCServer.exe` provides a headless RFB 3.8 server for relay-based remote support.
 
 **Repository:** https://github.com/bangsmackpow/govnc
 
-- **Download:** [GoVNC 1.1.0 release](https://github.com/bangsmackpow/govnc/releases/tag/v1.1.0) - `GoVNC.exe`
-  attached (134,656 bytes, SHA-256 `F14600F93FE80B0E6F7EFB16F0D2D7D09FE2F8DF3F939E8BC9F77357EE5296AF`).
-- **Source build:** [`dist/GoVNC.exe`](dist/GoVNC.exe) in the repository (version **1.1.0.0**, about 135 KB,
-  single file). Download and run it; no installation needed.
+- **Releases:** see [Releases](https://github.com/bangsmackpow/govnc/releases). The latest source build is
+  [`dist/GoVNC.exe`](dist/GoVNC.exe) (version **1.3.5.0**, 144,384 bytes, single file) and
+  [`dist/GoVNCServer.exe`](dist/GoVNCServer.exe) (71,168 bytes).
+- **Source build:** [`dist/GoVNC.exe`](dist/GoVNC.exe) and [`dist/GoVNCServer.exe`](dist/GoVNCServer.exe).
+  Download and run; no installation needed.
 - **Runtime:** .NET Framework 4.8, which is built into Windows 10 (1903+) and Windows 11. Nothing else to deploy.
 - **Elevation:** `asInvoker` manifest. Launched from a standard user account, the process token reports
-  `TokenElevation = 0`.
-- **No external dependencies:** no DLLs, config files, registry writes, or installer.
+  `TokenElevation = 0`. The server is intended to be launched by an orchestrator into an interactive session.
+- **No external dependencies:** no DLLs, config files, registry writes, or installer (the viewer registers its
+  per-user `govnc://` URL handler automatically, as a convenience).
 
 ![GoVNC connected over VeNCrypt/TLS with ZRLE](artifacts/ui-11-vencrypt.png)
 
@@ -53,7 +56,14 @@ $env:GOVNC_PASSWORD = 'my-vnc-password'
 # Print the version / full usage text
 .\GoVNC.exe --version
 .\GoVNC.exe --help
+
+# Connect through a relay WebSocket (for example an OpenRMM remote session)
+.\GoVNC.exe --relay wss://relay.example/session?ticket=... --no-reconnect
 ```
+
+Opening a `govnc://connect?relay=<url-encoded-relay-url>` URI also launches the viewer against that
+relay. Running `GoVNC.exe` normally registers this per-user `govnc://` handler automatically in HKCU
+(use `--register-protocol` to register it without starting a session).
 
 When a server offers VeNCrypt, GoVNC uses TLS automatically. A system-trusted certificate with a matching hostname
 is accepted silently; a self-signed or mismatched certificate shows its details and SHA-256 fingerprint and asks
@@ -78,6 +88,7 @@ The host box also accepts `host:port`; the **Port** box is used when no port is 
 
 | Option | Description |
 |---|---|
+| `--relay <ws-url>` | Connect through a WebSocket relay instead of a TCP host. Supports `ws://` and `wss://`; relay sessions use `--no-reconnect` automatically. Cannot be combined with a host/port address. |
 | `-p`, `--password <pw>` | VNC password, or the password for VeNCrypt Plain. Also settable via `GOVNC_PASSWORD` (CLI option wins). |
 | `-u`, `--username <user>` | Username for VeNCrypt TLS Plain servers. Also settable via `GOVNC_USERNAME`. |
 | `--tls-fingerprint <sha256>` | Pin the server's TLS certificate: trust only this SHA-256 fingerprint (colons/spaces optional). Implies TLS is required, so no silent fallback to classic auth. |
@@ -87,8 +98,35 @@ The host box also accepts `host:port`; the **Port** box is used when no port is 
 | `--clipboard <mode>` | Clipboard sync direction: `both` (default), `send`, `receive`, or `off`. |
 | `--reconnect` / `--no-reconnect` | Enable (default) or disable automatic reconnect after unexpected connection drops. |
 | `--no-password-prompt` | Never open password, VeNCrypt-credentials, or TLS-trust dialogs; fail with a clear error instead. Useful for scripts (combine with `--tls-fingerprint` and credentials). |
-| `--version` | Print `GoVNC 1.1.0.0` to a redirected/attached console, or show it in a small dialog when launched from Explorer. |
+| `--version` | Print `GoVNC 1.3.5.0` to a redirected/attached console, or show it in a small dialog when launched from Explorer. |
 | `-h`, `--help` | Show usage (printed to the parent console when available, otherwise a dialog). |
+
+## On-demand server and relay transport
+
+`GoVNCServer.exe` (source in `server/`) is a headless RFB 3.8 server for Windows interactive sessions. It is
+designed to be started on demand by an orchestration agent for a short-lived remote-support session, not as a
+persistent service:
+
+- It does **not** listen on a TCP port. It connects outbound over a TLS WebSocket to a relay URL supplied in
+  `GOVNC_RELAY_URL` (with `GOVNC_RELAY_AUTH` for the bearer/query credential and `GOVNC_SESSION_ID` for logs).
+  `GOVNC_MAX_SECONDS` bounds the session lifetime (default 1800 s) and `GOVNC_LOG` overrides the session log path.
+- Capture runs on a dedicated MTA thread, follows the active input desktop (`Default`, `Winlogon`/UAC), uses
+  direct GDI `BitBlt(SRCCOPY | CAPTUREBLT)` with `CopyFromScreen` fallback, and runs a preflight capture before
+  connecting to the relay.
+- Updates are ZRLE-encoded (64x64 TRLE tiles plus a connection-wide DEFLATE stream with sync flush; Raw fallback),
+  with RFB Cursor (`-239`) shape updates, a UTF-8 clipboard capability (`-31001`, 1 MiB cap, Latin-1 fallback),
+  and clipboard sync paused on secure/locked desktops.
+- Input runs on its own MTA thread that attaches to the active input desktop and injects with `SendInput`
+  (including `KEYEVENTF_UNICODE` for typing and Unicode keysyms). Ctrl+Alt+Del is forwarded to an optional
+  SYSTEM helper event (`GOVNC_SAS_EVENT`, default `Global\OpenRMM-GoVNC-SAS`) or calls `SendSAS(FALSE)` directly.
+  The server logs session stats and input diagnostics to `GOVNC_LOG` (printable key values are never logged).
+- The viewer's `--relay <ws|wss-url>` option connects through the same WebSocket binary stream transport
+  (`src/WsStream.cs`) instead of TCP, and the viewer logs connection failures to `%TEMP%\OpenRMM-GoVNC.log`
+  (or `GOVNC_CLIENT_LOG`). Relay error responses (401/403/404/410) and transient network failures produce
+  clear retryable/non-retryable messages.
+
+Server environment variables are expected to be provided by the launching agent; see `server/GoVncServer.cs` and
+`src/WsStream.cs` for the protocol details.
 
 ## What is supported
 
@@ -171,7 +209,7 @@ The toolbar's **Tools ▾** button replaces the old Send keys button and opens a
 | **Auto-reconnect** ✓ | Toggle automatic reconnect (on by default). |
 | **Send keys ▸** | Submenu with the previous key combinations: Ctrl+Alt+Del, Alt+Tab, Ctrl+Esc, Alt+F4, Ctrl+Shift+Esc, Windows key. Disabled while not connected. |
 | **Open screenshots folder** | Opens the screenshot directory in Explorer (creates it if necessary). |
-| **About GoVNC** | Shows the About dialog with version 1.1.0.0 and a feature summary. |
+| **About GoVNC** | Shows the About dialog with version 1.3.5.0 and a feature summary. |
 
 **Automatic reconnect** (default on; `--reconnect` / `--no-reconnect`):
 
@@ -214,8 +252,9 @@ current process. Saved connections/profiles are intentionally deferred to a sepa
 - Other security systems: **RealVNC RA2/account auth, Apple DH, UltraVNC MS Logon**.
 - If a server only offers anonymous-TLS VeNCrypt (common when TigerVNC is configured without an X.509 certificate),
   configure the server with a certificate so it offers X509Vnc/X509Plain, or use classic auth behind a VPN.
-- Clipboard formats other than plain text (images, HTML, RTF), non-Latin-1 clipboard text (RFB 3.x cut text is
-  ISO-8859-1, so unsupported characters are sent as `?`), and outgoing clipboard text above 1 MiB.
+- Clipboard formats other than plain text (images, HTML, RTF). Classic VNC servers use ISO-8859-1 cut text
+  (unsupported characters are sent as `?`); GoVNC 1.3.1+ viewers and servers negotiate UTF-8 via the `-31001`
+  pseudo-encoding when both sides support it. Outgoing clipboard text is limited to 1 MiB.
 - File transfer, audio, printing, chat, multi-monitor ExtendedDesktopSize, and IME composition.
 - Settings/history persistence - the viewer always starts with empty fields (unless launched with an address).
   Window size/position, view mode, view-only/clipboard/auto-reconnect toggles, trusted TLS certificates and
@@ -260,6 +299,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Tests
 This produces:
 
 - `dist\GoVNC.exe` - the portable viewer
+- `dist\GoVNCServer.exe` - the headless on-demand RFB 3.8 server
 - `tests\bin\ProtocolTests.exe`, `tests\bin\CursorBuilderTests.exe`, `tests\bin\GoVncMockServer.exe`
 
 On the first `-Tests` build, `build.ps1` calls `tools\make-test-cert.ps1` (through Windows PowerShell 5.1) to
@@ -342,7 +382,7 @@ full frames, Raw incremental updates, a cursor and clipboard updates):**
 15. Telemetry/title/screenshot/About: info label shows positive fps and KB/s, the title contains host and
     resolution, **Save screenshot** writes a native 1024×640 PNG named
     `GoVNC_127.0.0.1_5945_<timestamp>.png` to the overridden folder, and **About GoVNC** opens/closes showing
-    version 1.1.0.0 (`ui-16-telemetry.png`, `ui-17-about.png`).
+    version 1.3.5.0 (`ui-16-telemetry.png`, `ui-17-about.png`).
 16. `--version` and `--help` write the expected text to redirected stdout and exit 0.
 
 Screenshots from the last run are in `artifacts\` (`ui-01-empty.png` … `ui-18-view-only.png`);
@@ -370,12 +410,17 @@ govnc/
   LICENSE                   MIT License
   README.md                 this documentation
   dist\GoVNC.exe            portable single-file viewer
+  dist\GoVNCServer.exe      on-demand headless RFB 3.8 server
   app.manifest              asInvoker, no uiAccess, DPI-aware, common controls v6
   assets\govnc.ico          embedded application icon
   build.ps1 / test.ps1      build and test entry points
+  server\
+    GoVncServer.cs          headless RFB 3.8 server: capture, input, clipboard, ZRLE, relay, SAS bridge
+    ZrleEncoder.cs          ZRLE tile + DEFLATE/Z_SYNC_FLUSH stream encoder
+    CursorCapture.cs        cursor shape/hotspot extraction for RFB Cursor updates
   src\
-    Program.cs              entry point, --version/--help console output, exception guard
-    CliOptions.cs           command-line parsing: credentials, TLS pin, view-only, clipboard, reconnect, version
+    Program.cs              entry point, --version/--help console output, govnc:// handler, exception guard
+    CliOptions.cs           command-line parsing: credentials, TLS pin, relay, view-only, clipboard, reconnect, version
     EndpointParser.cs       host[:port], host:display, host::port, [IPv6]:port
     MainForm.cs             UI, connection worker, Tools menu, reconnect state machine, prompts, clipboard
                             controls, telemetry/title, screenshots, full screen, VeNCrypt retries/fallback
@@ -383,9 +428,11 @@ govnc/
     PasswordDialog.cs       modal VNC password prompt with retry title
     CredentialsDialog.cs    modal VeNCrypt username + password prompt
     TlsTrustDialog.cs       untrusted TLS certificate details/fingerprint trust prompt
-    AboutDialog.cs          About GoVNC dialog (version 1.1.0.0 and feature summary)
+    AboutDialog.cs          About GoVNC dialog (version 1.3.5.0 and feature summary)
     RfbClient.cs            RFB handshake, security, ZRLE/Hextile/Raw..., framebuffer, input, cursor, cut text,
-                            telemetry counters, transient error flag, prompted-password retention
+                            relay transport, telemetry counters, transient error flag, UTF-8 clipboard capability
+    WsStream.cs             WebSocket binary stream transport (ws:// / wss://) for the relay
+    ClientLog.cs            client error log (%TEMP%\OpenRMM-GoVNC.log or GOVNC_CLIENT_LOG)
     DeflateDecoder.cs       incremental RFC 1951 DEFLATE + connection-wide ZRLE zlib wrapper
     ZrleDecoder.cs          ZRLE 64x64 tile decoder (palettes, packed pixels, RLE)
     RfbReader.cs            buffered big-endian RFB stream reader with byte counter
@@ -427,7 +474,7 @@ govnc/
   stream/TLS layer) and `RfbClient.FrameUpdates` (pixel-changing framebuffer updates). Window title and the right
   status label are rebuilt centrally (`UpdateTitle`, `UpdateInfoLabel`).
 - `RfbClient` negotiates RFB 3.3/3.7/3.8, authenticates (None, VNC Auth, or VeNCrypt X509Vnc/X509Plain/X509None),
-  requests `BGRX` 32-bpp, advertises `ZRLE, Hextile, CopyRect, RRE, Raw, DesktopSize, Cursor`, keeps the framebuffer
+  requests `BGRX` 32-bpp, advertises `ZRLE, Hextile, CopyRect, RRE, Raw, DesktopSize, Cursor, ClipboardUtf8 (-31001)`, keeps the framebuffer
   in a `byte[]` guarded by a lock, and advances updates one request at a time (incremental after each frame, full
   after a desktop resize).
 - VeNCrypt negotiation follows v0.2: version exchange (0.2, zero ack), U32 subtype list/choice, one-byte TLS
@@ -444,12 +491,13 @@ govnc/
   filtering or 1:1 with scrolling), and sends mouse/key events as RFB PointerEvent/KeyEvent messages.
 - Clipboard sync lives in `MainForm` and `RfbClient`: a 250 ms UI timer polls the local clipboard and sends
   `ClientCutText` when the text differs from the shared baseline; `ServerCutText` updates the Windows clipboard
-  and that baseline in the same UI callback, so neither direction echoes. `SendClientCutText` encodes ISO-8859-1
-  and refuses payloads above 1 MiB. The two **Tools** checkboxes gate the receive callback and the poll timer;
+  and that baseline in the same UI callback, so neither direction echoes. `SendClientCutText` uses UTF-8 when the
+  server advertised `-31001`, otherwise ISO-8859-1, and refuses payloads above 1 MiB. The two **Tools** checkboxes gate the receive callback and the poll timer;
   **Send clipboard now** bypasses the timer once; re-enabling local send resets the baseline without sending.
 - The **Tools ▾** `ContextMenuStrip` replaced the Send keys button and hosts the new actions plus the Send keys
-  submenu. `AboutDialog` reads the version from the assembly (1.1.0.0); `Program` writes `--version`/`--help` to a
-  redirected or attached parent console, falling back to a dialog only when launched from Explorer.
+  submenu. `AboutDialog` reads the version from the assembly (1.3.5.0); `Program` writes `--version`/`--help` to a
+  redirected or attached parent console, falling back to a dialog only when launched from Explorer. `Program`
+  also expands `govnc://connect?relay=...` URIs and registers the per-user URL handler.
 - There is no keyboard hook: the view handles `WM_KEYDOWN/WM_KEYUP/WM_SYSKEYDOWN/WM_SYSKEYUP` directly so
   Tab/Enter/arrows/Alt combinations reach the remote server instead of moving focus locally. F11 is handled by
   the form before the view sees it.

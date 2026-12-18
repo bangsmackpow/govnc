@@ -22,6 +22,9 @@ namespace GoVnc
 
         public string TrustedTlsFingerprint;
 
+        /// <summary>Connect through an OpenRMM remote-session relay WebSocket URL.</summary>
+        public string RelayUrl = "";
+
         public bool Exclusive;
         public bool FullScreen;
         public bool NoPasswordPrompt;
@@ -45,6 +48,7 @@ namespace GoVnc
                     "  host::5901           explicit port\r\n" +
                     "  [fe80::1]:5900       IPv6 address\r\n\r\n" +
                     "Options:\r\n" +
+                    "      --relay <wss-url>     Connect through an OpenRMM remote-session relay\r\n" +
                     "  -p, --password <pw>       VNC password, or password for VeNCrypt Plain (or set GOVNC_PASSWORD)\r\n" +
                     "  -u, --username <user>     Username for VeNCrypt TLS Plain servers (or set GOVNC_USERNAME)\r\n" +
                     "      --tls-fingerprint <sha256>  Trust only this server certificate (hex SHA-256 pin)\r\n" +
@@ -104,6 +108,14 @@ namespace GoVnc
                             options.HasUsername = true;
                             options.Username = args[++i];
                             break;
+                        case "--relay":
+                            if (i + 1 >= args.Length || args[i + 1].Trim().Length == 0)
+                            {
+                                options.ParseError = "Option --relay requires a ws:// or wss:// URL.";
+                                return options;
+                            }
+                            options.RelayUrl = args[++i].Trim();
+                            break;
                         case "--tls-fingerprint":
                             if (i + 1 >= args.Length || args[i + 1].Trim().Length == 0)
                             {
@@ -122,6 +134,9 @@ namespace GoVnc
                             break;
                         case "--no-password-prompt":
                             options.NoPasswordPrompt = true;
+                            break;
+                        case "--name-from-relay":
+                            // Internal flag used by the govnc:// URL handler.
                             break;
                         case "--version":
                             options.ShowVersion = true;
@@ -187,6 +202,27 @@ namespace GoVnc
             if (positionals.Count > 1)
             {
                 options.ParseError = "Only one address may be given.";
+                return options;
+            }
+            if (!string.IsNullOrEmpty(options.RelayUrl))
+            {
+                Uri relayUri;
+                if (!Uri.TryCreate(options.RelayUrl, UriKind.Absolute, out relayUri) ||
+                    (relayUri.Scheme != "ws" && relayUri.Scheme != "wss"))
+                {
+                    options.ParseError = "Option --relay requires a ws:// or wss:// URL.";
+                    return options;
+                }
+                if (positionals.Count == 1)
+                {
+                    options.ParseError = "Do not combine an address with --relay.";
+                    return options;
+                }
+                options.HasEndpoint = true;
+                options.Host = "OpenRMM remote";
+                options.Port = EndpointParser.DefaultPort;
+                options.TargetRaw = "OpenRMM remote";
+                options.AutoReconnect = false;
                 return options;
             }
             if (positionals.Count == 1)
