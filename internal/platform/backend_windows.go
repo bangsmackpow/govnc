@@ -338,7 +338,11 @@ func (b *windowsBackend) ReadClipboard() (string, error) {
 		return "", errors.New("GlobalLock failed")
 	}
 	defer procGlobalUnlock.Call(handle)
-	return windows.UTF16PtrToString((*uint16)(unsafe.Pointer(ptr))), nil
+	return windows.UTF16PtrToString((*uint16)(uintptrPointer(ptr))), nil
+}
+
+func uintptrPointer(value uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&value))
 }
 
 func (b *windowsBackend) WriteClipboard(text string) error {
@@ -359,7 +363,7 @@ func (b *windowsBackend) WriteClipboard(text string) error {
 	if ptr == 0 {
 		return errors.New("GlobalLock failed")
 	}
-	dest := unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), len(encoded))
+	dest := unsafe.Slice((*uint16)(uintptrPointer(ptr)), len(encoded))
 	copy(dest, encoded)
 	procGlobalUnlock.Call(handle)
 	opened, _, _ := procSetClipboardData.Call(cfUnicodeText, handle)
