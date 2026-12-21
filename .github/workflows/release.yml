@@ -71,27 +71,64 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           if [ "${{ github.event_name }}" != "push" ]; then version="0.0.0-dev"; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Build Linux binaries
+      - name: Build Linux amd64 binaries
         run: |
           version="${{ steps.version.outputs.version }}"
           ldflags="-s -w -X github.com/bangsmackpow/govnc/internal/buildinfo.Version=$version"
           mkdir -p dist/linux
           CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-linux-amd64" ./cmd/govnc
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-server-linux-amd64" ./cmd/govnc-server
-          # Gio needs cgo on Linux; arm64 viewer packaging is gated on an arm64 build runner.
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-server-linux-arm64" ./cmd/govnc-server
       - name: Install nFPM
         run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
-      - name: Build .deb and .rpm packages
+      - name: Build amd64 .deb and .rpm packages
         run: |
           version="${{ steps.version.outputs.version }}"
           mkdir -p "$HOME/go/bin"
           export PATH="$HOME/go/bin:$PATH"
           chmod +x scripts/build-linux-packages.sh packaging/linux/postinstall.sh
-          scripts/build-linux-packages.sh "$version"
+          scripts/build-linux-packages.sh "$version" amd64
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-linux
+          name: dist-linux-amd64
+          path: dist
+
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config gcc libc6-dev libvulkan-dev libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libegl1-mesa-dev libgles2-mesa-dev
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Set version
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [ "${{ github.event_name }}" != "push" ]; then version="0.0.0-dev"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build Linux arm64 binaries
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          ldflags="-s -w -X github.com/bangsmackpow/govnc/internal/buildinfo.Version=$version"
+          mkdir -p dist/linux
+          CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-linux-arm64" ./cmd/govnc
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-server-linux-arm64" ./cmd/govnc-server
+      - name: Install nFPM
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+      - name: Build arm64 .deb and .rpm packages
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          mkdir -p "$HOME/go/bin"
+          export PATH="$HOME/go/bin:$PATH"
+          chmod +x scripts/build-linux-packages.sh packaging/linux/postinstall.sh
+          scripts/build-linux-packages.sh "$version" arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-arm64
           path: dist
 
   darwin:
@@ -120,26 +157,42 @@ jobs:
           lipo -create build/darwin/govnc-amd64 build/darwin/govnc-arm64 -output dist/darwin/govnc-darwin-universal
           lipo -create build/darwin/govnc-server-amd64 build/darwin/govnc-server-arm64 -output dist/darwin/govnc-server-darwin-universal
           chmod +x dist/darwin/govnc-darwin-universal dist/darwin/govnc-server-darwin-universal
-      - name: Assemble GoVNC.app and pkg
+          for target in arm64 x86_64; do
+            xcrun --sdk macosx swiftc -O -swift-version 5 -target "$target-apple-macos14.0" -o "build/darwin/govnc-helper-$target" native/darwin/main.swift
+          done
+          lipo -create build/darwin/govnc-helper-arm64 build/darwin/govnc-helper-x86_64 -output dist/darwin/govnc-helper-darwin-universal
+          chmod +x dist/darwin/govnc-helper-darwin-universal
+      - name: Assemble GoVNC.app, OpenRMMRemote.app, zips, and packages
         run: |
           version="${{ steps.version.outputs.version }}"
           app="dist/darwin/GoVNC.app"
-          rm -rf build/darwin/pkgroot "$app"
+          remote="dist/darwin/OpenRMMRemote.app"
+          rm -rf build/darwin/pkgroot build/darwin/remotepkgroot "$app" "$remote"
           mkdir -p "$app/Contents/MacOS"
           cp dist/darwin/govnc-darwin-universal "$app/Contents/MacOS/GoVNC"
           chmod +x "$app/Contents/MacOS/GoVNC"
           sed "s/@@VERSION@@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
           (cd dist/darwin && zip -qry "GoVNC-$version-universal.zip" GoVNC.app)
+          mkdir -p "$remote/Contents/MacOS"
+          cp dist/darwin/govnc-server-darwin-universal "$remote/Contents/MacOS/govnc-server"
+          cp dist/darwin/govnc-helper-darwin-universal "$remote/Contents/MacOS/govnc-helper"
+          chmod +x "$remote/Contents/MacOS/govnc-server" "$remote/Contents/MacOS/govnc-helper"
+          sed "s/@@VERSION@@/$version/g" packaging/macos/OpenRMMRemote-Info.plist > "$remote/Contents/Info.plist"
+          printf 'APPL????' > "$remote/Contents/PkgInfo"
+          (cd dist/darwin && zip -qry "OpenRMMRemote-$version-universal.zip" OpenRMMRemote.app)
           mkdir -p build/darwin/pkgroot/Applications
           cp -R "$app" build/darwin/pkgroot/Applications/
           pkgbuild --root build/darwin/pkgroot --identifier com.builtnetwork.govnc.viewer --version "$version" --install-location / "dist/darwin/GoVNC-$version-universal.pkg"
+          mkdir -p build/darwin/remotepkgroot/Applications
+          cp -R "$remote" build/darwin/remotepkgroot/Applications/
+          pkgbuild --root build/darwin/remotepkgroot --identifier com.builtnetwork.openrmm.remote --version "$version" --install-location / "dist/darwin/OpenRMMRemote-$version-universal.pkg"
       - uses: actions/upload-artifact@v4
         with:
           name: dist-darwin
           path: dist
 
   release:
-    needs: [windows, linux, darwin]
+    needs: [windows, linux, linux-arm64, darwin]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

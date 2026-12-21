@@ -6,6 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
+	"os"
+	"strings"
+	"sync"
+	"syscall"
 	"unicode/utf16"
 	"unsafe"
 
@@ -63,6 +68,17 @@ var (
 	procGlobalAlloc         = kernel32.NewProc("GlobalAlloc")
 	procGlobalLock          = kernel32.NewProc("GlobalLock")
 	procGlobalUnlock        = kernel32.NewProc("GlobalUnlock")
+	procGetCursorInfo       = user32.NewProc("GetCursorInfo")
+	procGetIconInfo         = user32.NewProc("GetIconInfo")
+	procGetObjectW          = gdi32.NewProc("GetObjectW")
+	procOpenInputDesktop    = user32.NewProc("OpenInputDesktop")
+	procSetThreadDesktop    = user32.NewProc("SetThreadDesktop")
+	procCloseDesktop        = user32.NewProc("CloseDesktop")
+	procGetUserObjectInfoW  = user32.NewProc("GetUserObjectInformationW")
+	procOpenEventW          = kernel32.NewProc("OpenEventW")
+	procSetEvent            = kernel32.NewProc("SetEvent")
+	procCloseHandle         = kernel32.NewProc("CloseHandle")
+	procSendSAS             = syscall.NewLazyDLL("sas.dll").NewProc("SendSAS")
 )
 
 type bitmapInfoHeader struct {
@@ -103,9 +119,43 @@ type input struct {
 }
 
 type windowsBackend struct {
-	width       int
-	height      int
-	pointerMask byte
+	mu               sync.Mutex
+	width            int
+	height           int
+	pointerMask      byte
+	secureDesktop    bool
+	modifiers        map[uint16]bool
+	sasEvent         string
+	suppressDeleteUp bool
+	cursorKey        uintptr
+	cursor           *CursorImage
+	cursorLoaded     bool
+}
+
+type cursorInfo struct {
+	Size    uint32
+	Flags   uint32
+	HCursor uintptr
+	ScreenX int32
+	ScreenY int32
+}
+
+type iconInfo struct {
+	IsIcon   int32
+	HotspotX int32
+	HotspotY int32
+	Mask     uintptr
+	Color    uintptr
+}
+
+type bitmap struct {
+	Type       int32
+	Width      int32
+	Height     int32
+	WidthBytes int32
+	Planes     uint16
+	BitsPixel  uint16
+	Bits       uintptr
 }
 
 func Open() (Backend, error) {
@@ -114,10 +164,44 @@ func Open() (Backend, error) {
 	if width == 0 || height == 0 {
 		return nil, errors.New("no interactive Windows desktop is available")
 	}
-	return &windowsBackend{width: int(width), height: int(height)}, nil
+	return &windowsBackend{
+		width:     int(width),
+		height:    int(height),
+		modifiers: map[uint16]bool{},
+		sasEvent:  strings.TrimSpace(os.Getenv("GOVNC_SAS_EVENT")),
+	}, nil
+}
+
+func (b *windowsBackend) IsSecureDesktop() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.secureDesktop
+}
+
+// ensureDesktopLocked follows the current input desktop (Default, Winlogon,
+// or a UAC secure desktop) for the calling thread. Caller must hold b.mu.
+func (b *windowsBackend) ensureDesktopLocked() string {
+	desktop, _, _ := procOpenInputDesktop.Call(0, 0, 0x02000000) // DESKTOP_MAXIMUM_ALLOWED
+	if desktop == 0 {
+		return ""
+	}
+	defer procCloseDesktop.Call(desktop)
+	buffer := make([]uint16, 256)
+	var needed uint32
+	ok, _, _ := procGetUserObjectInfoW.Call(desktop, 2, uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)*2), uintptr(unsafe.Pointer(&needed)))
+	name := "Default"
+	if ok != 0 {
+		name = windows.UTF16ToString(buffer)
+	}
+	_, _, _ = procSetThreadDesktop.Call(desktop)
+	b.secureDesktop = !strings.EqualFold(name, "Default")
+	return name
 }
 
 func (b *windowsBackend) Capture() (*image.RGBA, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ensureDesktopLocked()
 	width, height := b.width, b.height
 	screenDC, _, _ := procGetDC.Call(0)
 	if screenDC == 0 {
@@ -171,7 +255,186 @@ func (b *windowsBackend) Capture() (*image.RGBA, error) {
 	return img, nil
 }
 
-func (b *windowsBackend) Cursor() *CursorImage { return nil }
+func (b *windowsBackend) Cursor() *CursorImage {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ensureDesktopLocked()
+	const cursorShowing = 0x0001
+	info := cursorInfo{Size: uint32(unsafe.Sizeof(cursorInfo{}))}
+	ok, _, _ := procGetCursorInfo.Call(uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
+		return b.cursor
+	}
+	showing := info.Flags&cursorShowing != 0 && info.HCursor != 0
+	if !showing {
+		if b.cursorLoaded && b.cursorKey == 0 {
+			return b.cursor
+		}
+		b.cursorKey = 0
+		b.cursorLoaded = true
+		b.cursor = &CursorImage{}
+		return b.cursor
+	}
+	if b.cursorLoaded && b.cursorKey == info.HCursor && b.cursor != nil {
+		return b.cursor
+	}
+	cursor := captureColorCursor(info.HCursor)
+	if cursor == nil {
+		return b.cursor
+	}
+	b.cursor = cursor
+	b.cursorKey = info.HCursor
+	b.cursorLoaded = true
+	return b.cursor
+}
+
+func captureColorCursor(handle uintptr) *CursorImage {
+	var icon iconInfo
+	ok, _, _ := procGetIconInfo.Call(handle, uintptr(unsafe.Pointer(&icon)))
+	if ok == 0 {
+		return nil
+	}
+	if icon.Mask != 0 {
+		defer procDeleteObject.Call(icon.Mask)
+	}
+	if icon.Color != 0 {
+		defer procDeleteObject.Call(icon.Color)
+		return captureColorShape(icon)
+	}
+	if icon.Mask != 0 {
+		return captureMonochromeShape(icon)
+	}
+	return nil
+}
+
+func readDIBits(bmp uintptr, width, height int, bitCount uint16) ([]byte, bool) {
+	if width <= 0 || height <= 0 {
+		return nil, false
+	}
+	stride := ((width*int(bitCount) + 31) / 32) * 4
+	if stride <= 0 || width > 256 || height > 512 {
+		return nil, false
+	}
+	bits := make([]byte, stride*height)
+	header := bitmapInfoHeader{
+		Size:        uint32(unsafe.Sizeof(bitmapInfoHeader{})),
+		Width:       int32(width),
+		Height:      -int32(height),
+		Planes:      1,
+		BitCount:    bitCount,
+		Compression: 0,
+		SizeImage:   uint32(len(bits)),
+	}
+	dc, _, _ := procGetDC.Call(0)
+	if dc == 0 {
+		return nil, false
+	}
+	lines, _, _ := procGetDIBits.Call(dc, bmp, 0, uintptr(height), uintptr(unsafe.Pointer(&bits[0])), uintptr(unsafe.Pointer(&header)), 0)
+	procReleaseDC.Call(0, dc)
+	if lines != uintptr(height) {
+		return nil, false
+	}
+	return bits, true
+}
+
+func captureColorShape(icon iconInfo) *CursorImage {
+	var bmp bitmap
+	if n, _, _ := procGetObjectW.Call(icon.Color, unsafe.Sizeof(bmp), uintptr(unsafe.Pointer(&bmp))); n == 0 {
+		return nil
+	}
+	width, height := int(bmp.Width), int(bmp.Height)
+	if width <= 0 || height <= 0 || width > 256 || height > 256 {
+		return nil
+	}
+	pixels, ok := readDIBits(icon.Color, width, height, 32)
+	if !ok {
+		return nil
+	}
+	hasAlpha := false
+	for i := 3; i < len(pixels); i += 4 {
+		if pixels[i] != 0 {
+			hasAlpha = true
+			break
+		}
+	}
+	var andMask []byte
+	andStride := ((width + 31) / 32) * 4
+	if icon.Mask != 0 {
+		var maskBmp bitmap
+		if n, _, _ := procGetObjectW.Call(icon.Mask, unsafe.Sizeof(maskBmp), uintptr(unsafe.Pointer(&maskBmp))); n != 0 && int(maskBmp.Height) >= height {
+			if decoded, ok := readDIBits(icon.Mask, width, height, 1); ok {
+				andMask = decoded
+			}
+		}
+	}
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			p := (y*width + x) * 4
+			transparent := false
+			if hasAlpha {
+				transparent = pixels[p+3] == 0
+			} else if andMask != nil {
+				transparent = andMask[y*andStride+(x>>3)]&(0x80>>(uint(x)&7)) != 0
+			}
+			alpha := byte(255)
+			if transparent {
+				alpha = 0
+			}
+			img.SetRGBA(x, y, color.RGBA{R: pixels[p+2], G: pixels[p+1], B: pixels[p], A: alpha})
+		}
+	}
+	hotX := clamp(int(icon.HotspotX), 0, width-1)
+	hotY := clamp(int(icon.HotspotY), 0, height-1)
+	return &CursorImage{HotspotX: hotX, HotspotY: hotY, Width: width, Height: height, Image: img}
+}
+
+func captureMonochromeShape(icon iconInfo) *CursorImage {
+	var bmp bitmap
+	if n, _, _ := procGetObjectW.Call(icon.Mask, unsafe.Sizeof(bmp), uintptr(unsafe.Pointer(&bmp))); n == 0 {
+		return nil
+	}
+	width, fullHeight := int(bmp.Width), int(bmp.Height)
+	height := fullHeight / 2
+	if width <= 0 || height <= 0 || fullHeight != height*2 || width > 256 || height > 256 {
+		return nil
+	}
+	bits, ok := readDIBits(icon.Mask, width, fullHeight, 1)
+	if !ok {
+		return nil
+	}
+	stride := ((width + 31) / 32) * 4
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			andBit := bits[y*stride+(x>>3)]&(0x80>>(uint(x)&7)) != 0
+			xorBit := bits[(height+y)*stride+(x>>3)]&(0x80>>(uint(x)&7)) != 0
+			opaque := !andBit
+			alpha := byte(0)
+			if opaque {
+				alpha = 255
+			}
+			value := byte(0)
+			if xorBit {
+				value = 255
+			}
+			img.SetRGBA(x, y, color.RGBA{R: value, G: value, B: value, A: alpha})
+		}
+	}
+	hotX := clamp(int(icon.HotspotX), 0, width-1)
+	hotY := clamp(int(icon.HotspotY), 0, height-1)
+	return &CursorImage{HotspotX: hotX, HotspotY: hotY, Width: width, Height: height, Image: img}
+}
+
+func clamp(value, low, high int) int {
+	if value < low {
+		return low
+	}
+	if value > high {
+		return high
+	}
+	return value
+}
 
 func (b *windowsBackend) sendInput(in input) error {
 	size := unsafe.Sizeof(in)
@@ -241,28 +504,110 @@ func virtualKeyForKeysym(keysym uint32) (uint16, bool) {
 	return 0, false
 }
 
-func (b *windowsBackend) InjectKey(keysym uint32, down bool) {
+func isModifierVK(vk uint16) bool {
+	switch vk {
+	case 0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C:
+		return true
+	}
+	return false
+}
+
+func (b *windowsBackend) ctrlAltDown() bool {
+	ctrl := b.modifiers[0x11] || b.modifiers[0xA2] || b.modifiers[0xA3]
+	alt := b.modifiers[0x12] || b.modifiers[0xA4] || b.modifiers[0xA5]
+	return ctrl && alt
+}
+
+func (b *windowsBackend) requestSAS() {
+	eventName := b.sasEvent
+	if eventName == "" {
+		eventName = `Global\OpenRMM-GoVNC-SAS`
+	}
+	namePtr, err := windows.UTF16PtrFromString(eventName)
+	if err == nil {
+		handle, _, _ := procOpenEventW.Call(0x0002, 0, uintptr(unsafe.Pointer(namePtr)))
+		if handle != 0 {
+			signaled, _, _ := procSetEvent.Call(handle)
+			procCloseHandle.Call(handle)
+			if signaled != 0 {
+				return
+			}
+		}
+	}
+	_, _, _ = procSendSAS.Call(0)
+}
+
+func (b *windowsBackend) sendVirtualKey(vk uint16, down bool) {
 	var in input
 	in.Type = inputKeyboard
 	key := (*keyboardInput)(unsafe.Pointer(&in.Mi))
-	if vk, ok := virtualKeyForKeysym(keysym); ok {
-		key.WVk = vk
-		key.WScan = uint16(vk)
-	} else {
-		r := keysym
-		if r > 0xFFFF {
-			return
-		}
-		key.WScan = uint16(r)
-		key.DwFlags = keyEventfUnicode
-	}
+	key.WVk = vk
+	key.WScan = vk
 	if !down {
-		key.DwFlags |= keyEventfKeyUp
+		key.DwFlags = keyEventfKeyUp
 	}
 	_ = b.sendInput(in)
 }
 
+func (b *windowsBackend) InjectKey(keysym uint32, down bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ensureDesktopLocked()
+	vk, isSpecial := virtualKeyForKeysym(keysym)
+	if isSpecial && keysym == 0xFFFF {
+		if down && b.ctrlAltDown() {
+			// Release any held modifiers before requesting the secure attention
+			// sequence so the local desktop does not keep Ctrl/Alt latched.
+			for held := range b.modifiers {
+				if isModifierVK(held) {
+					b.sendVirtualKey(held, false)
+				}
+			}
+			b.modifiers = map[uint16]bool{}
+			b.suppressDeleteUp = true
+			b.requestSAS()
+			return
+		}
+		if !down && b.suppressDeleteUp {
+			b.suppressDeleteUp = false
+			return
+		}
+	}
+	if isSpecial && isModifierVK(vk) {
+		if down {
+			if b.modifiers[vk] {
+				return
+			}
+			b.modifiers[vk] = true
+		} else {
+			if !b.modifiers[vk] {
+				return
+			}
+			delete(b.modifiers, vk)
+		}
+	}
+	if !isSpecial {
+		if keysym > 0xFFFF {
+			return
+		}
+		var in input
+		in.Type = inputKeyboard
+		key := (*keyboardInput)(unsafe.Pointer(&in.Mi))
+		key.WScan = uint16(keysym)
+		key.DwFlags = keyEventfUnicode
+		if !down {
+			key.DwFlags |= keyEventfKeyUp
+		}
+		_ = b.sendInput(in)
+		return
+	}
+	b.sendVirtualKey(vk, down)
+}
+
 func (b *windowsBackend) InjectPointer(mask byte, x, y int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ensureDesktopLocked()
 	if x < 0 {
 		x = 0
 	}
@@ -324,6 +669,9 @@ func (b *windowsBackend) InjectPointer(mask byte, x, y int) {
 func (b *windowsBackend) sendMouse(in input) { _ = b.sendInput(in) }
 
 func (b *windowsBackend) ReadClipboard() (string, error) {
+	if b.IsSecureDesktop() {
+		return "", nil
+	}
 	result, _, _ := procOpenClipboard.Call(0)
 	if result == 0 {
 		return "", errors.New("OpenClipboard failed")
@@ -346,6 +694,9 @@ func uintptrPointer(value uintptr) unsafe.Pointer {
 }
 
 func (b *windowsBackend) WriteClipboard(text string) error {
+	if b.IsSecureDesktop() {
+		return nil
+	}
 	result, _, _ := procOpenClipboard.Call(0)
 	if result == 0 {
 		return errors.New("OpenClipboard failed")

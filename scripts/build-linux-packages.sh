@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version="${1:?usage: build-linux-packages.sh <version>}"
+version="${1:?usage: build-linux-packages.sh <version> [arch...]}"
+shift
+if [ "$#" -eq 0 ]; then
+  set -- amd64
+fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-for arch in amd64; do
+for arch in "$@"; do
   cfg="dist/linux/nfpm-${arch}.yaml"
   cat > "$cfg" <<EOF
 name: govnc

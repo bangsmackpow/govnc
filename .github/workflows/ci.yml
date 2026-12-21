@@ -18,13 +18,49 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config gcc libc6-dev libvulkan-dev libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libegl1-mesa-dev libgles2-mesa-dev
+          sudo apt-get install -y pkg-config gcc libc6-dev libvulkan-dev libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libegl1-mesa-dev libgles2-mesa-dev xvfb xclip
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
       - name: Check formatting
         shell: bash
+        run: |
+          files=$(gofmt -l cmd internal)
+          if [ -n "$files" ]; then
+            echo "These Go files need gofmt:"
+            echo "$files"
+            exit 1
+          fi
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      - name: Build
+        run: go build ./cmd/govnc ./cmd/govnc-server
+      - name: Build macOS native helper (universal)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p build/darwin
+          for target in arm64 x86_64; do
+            xcrun --sdk macosx swiftc -O -swift-version 5 -target "$target-apple-macos14.0" -o "build/darwin/govnc-helper-$target" native/darwin/main.swift
+          done
+          lipo -create build/darwin/govnc-helper-arm64 build/darwin/govnc-helper-x86_64 -output build/darwin/govnc-helper-darwin-universal
+          file build/darwin/govnc-helper-darwin-universal
+
+  go-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config gcc libc6-dev libvulkan-dev libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libegl1-mesa-dev libgles2-mesa-dev xvfb xclip
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check formatting
         run: |
           files=$(gofmt -l cmd internal)
           if [ -n "$files" ]; then

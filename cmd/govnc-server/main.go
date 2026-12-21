@@ -148,6 +148,12 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if backend.IsSecureDesktop() {
+					clipboardMu.Lock()
+					lastClipboard = ""
+					clipboardMu.Unlock()
+					continue
+				}
 				text, err := backend.ReadClipboard()
 				if err != nil || text == "" {
 					continue

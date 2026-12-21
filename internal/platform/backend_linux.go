@@ -27,6 +27,8 @@ type linuxBackend struct {
 	pointerMask byte
 	keycodes    map[uint32]keyBinding
 	shiftKey    byte
+	shiftHeld   bool
+	synthShift  bool
 }
 
 type keyBinding struct {
@@ -138,9 +140,26 @@ func (b *linuxBackend) fakeInput(eventType, detail byte, x, y int16) {
 func (b *linuxBackend) InjectKey(keysym uint32, down bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// X11 Unicode keysyms use the 0x01000000 range; fall back to the
+	// corresponding Latin-1 keysym if the keymap lacks the Unicode form.
+	if keysym&0xFF000000 == 0x01000000 {
+		unicode := keysym & 0x00FFFFFF
+		if _, ok := b.keycodes[keysym]; !ok {
+			if _, ok := b.keycodes[unicode]; ok {
+				keysym = unicode
+			} else if unicode >= 0x20 && unicode <= 0x7E {
+				keysym = unicode
+			}
+		}
+	}
+	// Explicit Shift_L/Shift_R tracking avoids emitting duplicate shift
+	// presses when the remote viewer already holds Shift.
+	if keysym == 0xFFE1 || keysym == 0xFFE2 {
+		b.shiftHeld = down
+	}
 	binding, ok := b.keycodes[keysym]
 	if !ok {
-		// Try Unicode keysym aliases for printable Latin-1 characters.
+		// Try printable Latin-1 keysymmetric aliases.
 		if keysym >= 0x20 && keysym <= 0x7E {
 			binding, ok = b.keycodes[keysym]
 		}
@@ -148,16 +167,18 @@ func (b *linuxBackend) InjectKey(keysym uint32, down bool) {
 			return
 		}
 	}
-	eventType := byte(xproto.KeyRelease)
 	if down {
-		eventType = xproto.KeyPress
-		if binding.shift && b.shiftKey != 0 {
+		if binding.shift && b.shiftKey != 0 && !b.shiftHeld && !b.synthShift {
 			b.fakeInput(xproto.KeyPress, b.shiftKey, 0, 0)
+			b.synthShift = true
 		}
+		b.fakeInput(xproto.KeyPress, binding.keycode, 0, 0)
+		return
 	}
-	b.fakeInput(eventType, binding.keycode, 0, 0)
-	if !down && binding.shift && b.shiftKey != 0 {
+	b.fakeInput(xproto.KeyRelease, binding.keycode, 0, 0)
+	if binding.shift && b.shiftKey != 0 && b.synthShift && !b.shiftHeld {
 		b.fakeInput(xproto.KeyRelease, b.shiftKey, 0, 0)
+		b.synthShift = false
 	}
 }
 
@@ -239,6 +260,8 @@ func (b *linuxBackend) WriteClipboard(text string) error {
 	}
 	return errors.New("xclip or xsel is required for X11 clipboard sync")
 }
+
+func (b *linuxBackend) IsSecureDesktop() bool { return false }
 
 func (b *linuxBackend) Close() {
 	if b.conn != nil {

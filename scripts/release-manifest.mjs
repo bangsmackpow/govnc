@@ -40,17 +40,27 @@ const manifest = {
       package: artifact(`linux/govnc-${version}-amd64.deb`),
       rpm: artifact(`linux/govnc-${version}-amd64.rpm`),
     },
+    "linux-arm64": {
+      client: artifact("linux/govnc-linux-arm64"),
+      server: artifact("linux/govnc-server-linux-arm64"),
+      package: artifact(`linux/govnc-${version}-arm64.deb`),
+      rpm: artifact(`linux/govnc-${version}-arm64.rpm`),
+    },
     "darwin-amd64": {
       client: artifact("darwin/govnc-darwin-universal"),
       server: artifact("darwin/govnc-server-darwin-universal"),
       package: artifact(`darwin/GoVNC-${version}-universal.pkg`),
       viewerApp: artifact(`darwin/GoVNC-${version}-universal.zip`),
+      serverApp: artifact(`darwin/OpenRMMRemote-${version}-universal.zip`),
+      serverPackage: artifact(`darwin/OpenRMMRemote-${version}-universal.pkg`),
     },
     "darwin-arm64": {
       client: artifact("darwin/govnc-darwin-universal"),
       server: artifact("darwin/govnc-server-darwin-universal"),
       package: artifact(`darwin/GoVNC-${version}-universal.pkg`),
       viewerApp: artifact(`darwin/GoVNC-${version}-universal.zip`),
+      serverApp: artifact(`darwin/OpenRMMRemote-${version}-universal.zip`),
+      serverPackage: artifact(`darwin/OpenRMMRemote-${version}-universal.pkg`),
     },
   },
 };

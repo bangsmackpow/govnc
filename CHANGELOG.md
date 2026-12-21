@@ -10,6 +10,12 @@ All notable changes to GoVNC are documented here.
 - In-process TLS integration tests covering client/server handshake, ZRLE framebuffer updates, cursor, incremental damage, input events, clipboard, and fingerprint mismatch handling.
 - Gio viewer (`internal/viewer`, `cmd/govnc`) wired to the Go RFB client and relay transport, with protocol registration on Windows/Linux/macOS.
 - Headless server command wired to the relay, TLS fingerprint file, clipboard polling, session lifetime, and platform backend; pure-Go Windows GDI/SendInput/clipboard backend and Linux X11 backend (`xgb` + XTEST) implemented. Linux remote support targets X11 only and rejects Wayland/no-DISPLAY.
+- Gio viewer parity: interactive VNC password, VeNCrypt credentials and TLS trust prompts; automatic reconnect with transient-error classification and backoff; full-screen toggle; automatic clipboard synchronization with baseline/echo protection; remote cursor shape rendering; unit tests.
+- Windows server parity: cursor shape capture (color and monochrome with hotspot), active/secure input desktop tracking with clipboard pause, and Ctrl+Alt+Del SAS event signaling with modifier release.
+- Linux X11: tighter shifted-key handling, Xvfb integration test for capture/input/buttons/shift/clipboard, and native arm64 viewer/server packaging via `ubuntu-24.04-arm`.
+- macOS native backend: bundled Swift ScreenCaptureKit/CGEvent/NSPasteboard helper over stdin/stdout with permission preflight, Go backend wiring, `OpenRMMRemote.app` universal bundle packaging, and macOS CI helper compilation.
+- Legacy compatibility tests: Go RFB client against the legacy C# mock server across None/VNC/VeNCrypt modes, and opt-in legacy C# viewer against the Go server.
+- Linux X11 Xvfb integration tests and release manifest entries for linux-arm64 and macOS `OpenRMMRemote.app` artifacts.
 
 ## [1.3.8] - 2026-12-21
 

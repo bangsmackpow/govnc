@@ -14,6 +14,7 @@ type Backend interface {
 	InjectPointer(mask byte, x, y int)
 	ReadClipboard() (string, error)
 	WriteClipboard(text string) error
+	IsSecureDesktop() bool
 	Close()
 }
 

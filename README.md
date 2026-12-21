@@ -48,29 +48,81 @@ The 2.0 rewrite replaces the Windows-only C# viewer/server with cross-platform G
 viewer and platform capture/input backends (pure Go on Windows and Linux/X11, minimal native Swift/Objective-C
 helper for macOS capture/input, future PipeWire support for Wayland).
 
-Current scaffold and implemented protocol core:
+### Implemented components
 
 - `go.mod` / `cmd/govnc` / `cmd/govnc-server`
-- `internal/viewer` — Gio viewer (host/port/username/password connect bar, framebuffer rendering with Fit/1:1, pointer/keyboard injection, view-only and clipboard modes, relay auto-connect)
+- `internal/viewer` — Gio viewer:
+  - host/port/username/password connect bar, relay auto-connect, `govnc://` links and TLS fingerprint pinning
+  - framebuffer rendering with Fit / 1:1 scaling and pointer/keyboard injection (both mouse buttons, middle button, wheel)
+  - interactive prompts for VNC passwords, VeNCrypt Plain credentials and untrusted TLS certificates (shows subject, issuer, validity and SHA-256 fingerprint; trust is remembered for the session)
+  - automatic reconnect with 1/2/4/8/15/30 second backoff on transient failures only (authentication, protocol and certificate errors are not retried), in-memory credential/certificate reuse, and reconnect cancellation via Disconnect
+  - full screen toggle via F11 or the toolbar button
+  - automatic local/remote clipboard sync (`both`/`send`/`receive`/`off`) with 500 ms polling, newline normalization, 1 MiB limit, baseline snapshot on connect, echo-loop protection and explicit **Send clipboard** action
+  - remote cursor shape rendering with hotspot and fit scaling; stale frame/cursor state is cleared on reconnect
+  - unit tests for pointer mapping, reconnect classification/backoff, clipboard normalization/modes, fingerprint formatting, key mapping and prompt cancellation
 - `internal/protocol` — per-user `govnc://` handler installation on Windows (HKCU + stable copy), Linux (`.desktop`/xdg-mime), and macOS (app bundle + LaunchServices)
-- `internal/endpoint` — host/port/display/IPv6 address parsing
-- `internal/relayuri` — `govnc://` URI and relay/ticket/fingerprint parsing
-- `internal/session` — OpenRMM agent environment contract for `govnc-server`
-- `internal/platform` — desktop capture/input/clipboard: pure-Go Windows GDI/SendInput/clipboard backend and Linux X11 backend (`xgb` + XTEST); Linux refuses Wayland/no-DISPLAY with a clear error. The macOS native ScreenCaptureKit/CGEvent helper is still pending.
+- `internal/endpoint`, `internal/relayuri`, `internal/session` — address parsing, URI/fragment parsing, and the agent environment contract
+- `internal/platform` — desktop capture/input/clipboard:
+  - **Windows (pure Go)**: GDI desktop capture, `SendInput` keyboard/pointer/wheel injection, Unicode clipboard, cursor shape capture (color and monochrome cursors with hotspot), active input desktop tracking (`Default`/`Winlogon`/UAC with clipboard sync paused on secure desktops), and Ctrl+Alt+Del handling through `GOVNC_SAS_EVENT` with a `SendSAS(FALSE)` fallback. Verified locally with live capture (1536x960) and clipboard round-trip (`GOVNC_WINDOWS_DESKTOP_TEST=1`).
+  - **Linux X11 (`xgb` + XTEST)**: display capture, keyboard/pointer/button/wheel injection with tighter shifted-key handling, clipboard via `xclip` or `xsel`, explicit refusal of Wayland/no-`DISPLAY` sessions. An Xvfb integration test (`internal/platform/backend_linux_test.go`) starts a temporary Xvfb display and verifies capture dimensions, pointer movement, button press/release, key press/release, synthetic Shift for uppercase keys and clipboard round-trip.
+  - **macOS (Swift helper)**: `native/darwin/main.swift` is a bundled helper using ScreenCaptureKit (`SCScreenshotManager`, macOS 14+), CGEvent input injection (US layout key map plus Unicode fallback, mouse buttons/drag/wheel), and NSPasteboard clipboard. `internal/platform/backend_darwin.go` launches `govnc-helper` from the stable `OpenRMMRemote.app` bundle over stdin/stdout (no listening port) and reports Screen Recording / Accessibility permission problems with actionable instructions.
 - `internal/zrle` — incremental raw DEFLATE/zlib stream decoder, ZRLE tile encoder/decoder, and cross-rectangle sync-flushed encoding
 - `internal/relayws` — bounded-chunk WebSocket binary stream with ticket auth header and retry error classification
-- `internal/rfb` — RFB 3.3/3.7/3.8 handshake, None/VNC Authentication/VeNCrypt X509None/X509Vnc/X509Plain over TLS with SHA-256 pinning, Raw/CopyRect/RRE/Hextile/ZRLE decoding, cursor/clipboard/input messages, and the RFB 3.8 + VeNCrypt headless server. Integration tests exercise client and server over TLS, including ZRLE frames, cursor, input events, clipboard, incremental damage updates, and fingerprint mismatch rejection.
+- `internal/rfb` — RFB 3.3/3.7/3.8 handshake, None/VNC Authentication/VeNCrypt X509None/X509Vnc/X509Plain over TLS with SHA-256 pinning, Raw/CopyRect/RRE/Hextile/ZRLE decoding, cursor/clipboard/input messages, and the RFB 3.8 + VeNCrypt headless server. Tests cover client/server over TLS (ZRLE, cursor, input, clipboard, damage updates, fingerprint mismatch), plus legacy C# compatibility:
+  - `internal/rfb/legacy_compat_test.go` runs the Go RFB client against the legacy C# `GoVncMockServer.exe` for None, VNC auth, VeNCrypt X509Vnc/X509Plain/X509None and certificate rejection when the legacy test binary is present
+  - setting `GOVNC_LEGACY_VIEWER` runs the legacy C# `GoVNC.exe` viewer against the Go server over TLS with pinned fingerprint
+
+### Build and test
 
 ```bash
 go test ./...
+go vet ./...
 go build ./cmd/govnc ./cmd/govnc-server
 ```
 
-GitHub Actions builds and tests the Go binaries on Linux, macOS and Windows (`.github/workflows/ci.yml`). Tagged
-releases (`.github/workflows/release.yml`) publish portable Windows EXE/MSI, Linux binaries/packages and macOS
-app/package artifacts plus `govnc-release-manifest.json` and `SHA256SUMS`. The legacy C# build also runs on
-Windows CI during the transition. Authenticode signing and Apple Developer ID signing/notarization are not wired
-yet; certificate signing steps can be added once those secrets are available.
+Linux viewer builds require cgo and Gio headers:
+
+```bash
+sudo apt-get install pkg-config gcc libvulkan-dev libwayland-dev libx11-dev libx11-xcb-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libegl1-mesa-dev libgles2-mesa-dev \
+  xvfb xclip
+CGO_ENABLED=1 go build ./cmd/govnc
+CGO_ENABLED=0 go build ./cmd/govnc-server
+```
+
+The Linux X11 integration test starts `Xvfb` itself when it is installed and skips otherwise.
+
+### macOS permissions and bundle
+
+Remote desktop capture/input requires a one-time manual grant on the Mac:
+
+1. Install `OpenRMMRemote.app` from the universal package or zip into `/Applications` (or `~/Applications`).
+2. Open **System Settings → Privacy & Security → Screen Recording** and enable **OpenRMM Remote**.
+3. Open **System Settings → Privacy & Security → Accessibility** and enable **OpenRMM Remote**.
+4. Restart the remote session. Until both grants exist, `govnc-server` exits with an error naming the missing permission.
+
+`OpenRMMRemote.app` bundles the universal `govnc-server` and `govnc-helper` binaries; the helper is also looked up
+via `GOVNC_DARWIN_HELPER` or next to `govnc-server`. The helper captures the main display (macOS 14 or later) and
+does not expose a network listener.
+
+### CI, release artifacts, and validation status
+
+GitHub Actions (`.github/workflows/ci.yml`) runs Go vet/test/build on Ubuntu, Windows and macOS, a native
+`ubuntu-24.04-arm` job for the arm64 viewer/server, the legacy C# non-UI suite, and compiles the universal Swift
+helper on macOS. Tagged releases (`.github/workflows/release.yml`) publish:
+
+- Windows: `GoVNC.exe`, `GoVNCServer.exe`, `GoVNC-<version>-x64.msi`
+- Linux amd64/arm64: native Gio viewer binary, headless server binary, `.deb` and `.rpm`
+- macOS universal: GoVNC viewer `.app` zip/pkg, `OpenRMMRemote.app` server/helper zip/pkg, and universal binaries
+- `govnc-release-manifest.json` and `SHA256SUMS`
+
+Authenticode signing and Apple Developer ID signing/notarization are not wired yet; certificate signing steps can
+be added once those secrets are available.
+
+**Verification limitations:** the Swift helper is compiled in macOS CI but ScreenCaptureKit/CGEvent/NSPasteboard and
+the TCC permission flow still require a manual check on a real Mac or macOS VM; UAC/lock-screen/SAS behavior of the
+Go Windows server should be checked against the existing Windows agent before promoting GoVNC 2.0. Linux remote
+desktop is X11-only (Wayland returns a clear error) and macOS captures the main display.
 
 ## Quick start
 

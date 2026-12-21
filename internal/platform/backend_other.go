@@ -1,4 +1,4 @@
-//go:build !windows && !linux
+//go:build !windows && !linux && !darwin
 
 package platform
 
@@ -23,4 +23,5 @@ func (unsupportedBackend) ReadClipboard() (string, error) {
 	return "", errors.New("clipboard unsupported")
 }
 func (unsupportedBackend) WriteClipboard(string) error { return errors.New("clipboard unsupported") }
+func (unsupportedBackend) IsSecureDesktop() bool       { return false }
 func (unsupportedBackend) Close()                      {}
