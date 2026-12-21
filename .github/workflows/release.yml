@@ -57,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Linux GUI and ARM64 cross-build dependencies
+      - name: Install Linux GUI build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config gcc libvulkan-dev libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libegl1-mesa-dev libgles2-mesa-dev
@@ -132,7 +132,7 @@ jobs:
           path: dist
 
   darwin:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
