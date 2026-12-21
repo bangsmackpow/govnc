@@ -18,6 +18,9 @@ namespace GoVnc
         public string Host = "";
         public int Port = 5900;
 
+        /// <summary>When set, tunnel RFB bytes through this wss:// remote-session relay URL.</summary>
+        public string RelayUrl = "";
+
         /// <summary>True when Password should be used even if it is empty.</summary>
         public bool HasPassword;
         public string Password = "";
@@ -175,14 +178,17 @@ namespace GoVnc
         private const int EncodingDesktopSize = -223;
         private const int EncodingLastRect = -224;
         private const int EncodingCursor = -239;
+        // GoVNC/OpenRMM extension: server confirms UTF-8 cut text with a zero-size
+        // rectangle carrying this pseudo-encoding, then both sides use UTF-8.
+        private const int EncodingClipboardUtf8 = -31001;
 
-        /// <summary>Largest clipboard text GoVNC will send to a server (bytes in ISO-8859-1).</summary>
+        /// <summary>Largest clipboard text GoVNC will send to a server (bytes).</summary>
         public const int MaxClipboardBytes = 1024 * 1024;
 
         private static readonly int[] AdvertisedEncodings = new int[]
         {
             EncodingZrle, EncodingHextile, EncodingCopyRect, EncodingRre, EncodingRaw,
-            EncodingDesktopSize, EncodingCursor
+            EncodingDesktopSize, EncodingCursor, EncodingClipboardUtf8
         };
 
         private readonly RfbClientOptions options;
@@ -199,7 +205,7 @@ namespace GoVnc
         private const uint VeNCryptSubtypeX509Plain = 262;
 
         private TcpClient tcp;
-        private NetworkStream rawStream;
+        private Stream rawStream;
         private Stream stream;
         private SslStream sslStream;
         private RfbReader reader;
@@ -217,6 +223,7 @@ namespace GoVnc
 
         private volatile bool closing;
         private volatile bool connected;
+        private volatile bool utf8ClipboardSupported;
 
         private string desktopName = "";
         private string lastEncoding = "";
@@ -295,8 +302,45 @@ namespace GoVnc
         public void Connect()
         {
             if (closing) throw new VncConnectException("Connection cancelled.");
+            utf8ClipboardSupported = false;
 
-            TcpClient client = new TcpClient();
+            TcpClient client = null;
+            Stream networkStream;
+            if (!string.IsNullOrEmpty(options.RelayUrl))
+            {
+                try
+                {
+                    networkStream = ConnectRelayWithRetry();
+                }
+                catch (VncConnectException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    if (closing) throw new VncConnectException("Connection cancelled.", ex);
+                    throw new VncConnectException(ex.Message, ex, true);
+                }
+                lock (stateLock)
+                {
+                    if (closing) throw new VncConnectException("Connection cancelled.");
+                    rawStream = networkStream;
+                    stream = networkStream;
+                }
+                reader = new RfbReader(networkStream);
+                try
+                {
+                    CompleteConnect(networkStream);
+                }
+                catch
+                {
+                    Close();
+                    throw;
+                }
+                return;
+            }
+
+            client = new TcpClient();
             lock (stateLock)
             {
                 if (closing) throw new VncConnectException("Connection cancelled.");
@@ -337,9 +381,10 @@ namespace GoVnc
 
                 if (closing) throw new VncConnectException("Connection cancelled.");
 
-                NetworkStream networkStream = client.GetStream();
-                networkStream.ReadTimeout = options.HandshakeTimeoutMs;
-                networkStream.WriteTimeout = options.HandshakeTimeoutMs;
+                NetworkStream tcpStream = client.GetStream();
+                tcpStream.ReadTimeout = options.HandshakeTimeoutMs;
+                tcpStream.WriteTimeout = options.HandshakeTimeoutMs;
+                networkStream = tcpStream;
                 lock (stateLock)
                 {
                     if (closing) throw new VncConnectException("Connection cancelled.");
@@ -348,40 +393,103 @@ namespace GoVnc
                 }
                 reader = new RfbReader(networkStream);
 
-                DoHandshake();
-
-                // ClientInit: shared desktop flag
-                WriteExact(new byte[] { (byte)(options.Shared ? 1 : 0) });
-
-                // ServerInit
-                int width = reader.ReadU16();
-                int height = reader.ReadU16();
-                ValidateDimensions(width, height);
-                reader.Skip(16); // server's native pixel format; we override it below
-                uint nameLength = reader.ReadU32();
-                if (nameLength > 1048576) throw new VncProtocolException("Server sent an oversized desktop name.");
-                string name = DecodeLatin1(reader.ReadBytes((int)nameLength));
-                lock (stateLock) desktopName = name;
-
-                lock (fbLock)
-                {
-                    framebuffer = new byte[width * height * 4];
-                    fbWidth = width;
-                    fbHeight = height;
-                }
-
-                connected = true;
-                clock.Start();
-
-                SendSetPixelFormat();
-                SendSetEncodings();
-                RequestUpdate(false, 0, 0, width, height);
+                CompleteConnect(networkStream);
             }
             catch
             {
                 Close();
                 throw;
             }
+        }
+
+        private Stream ConnectRelayWithRetry()
+        {
+            const int maxAttempts = 4;
+            string relayUrl = WebSocketStream.StripFragment(options.RelayUrl);
+            string relayTicket = WebSocketStream.GetFragmentParam(options.RelayUrl, "ticket");
+            string fragmentFingerprint = WebSocketStream.GetFragmentParam(options.RelayUrl, "fingerprint");
+            if (!string.IsNullOrEmpty(fragmentFingerprint) && string.IsNullOrEmpty(options.TrustedTlsFingerprint))
+            {
+                options.TrustedTlsFingerprint = fragmentFingerprint;
+            }
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    if (attempt > 1) ClientLog.Write("relay connect attempt " + attempt + " of " + maxAttempts);
+                    return WebSocketStream.Connect(relayUrl, relayTicket, options.ConnectTimeoutMs);
+                }
+                catch (RelayConnectionException ex)
+                {
+                    ClientLog.Write("relay connect failed (attempt " + attempt + "): " + ex.Message + " [transient=" + ex.Transient + "]");
+                    if (!ex.Transient || attempt >= maxAttempts || closing)
+                    {
+                        throw new VncConnectException(ex.Message, ex, ex.Transient);
+                    }
+                    int delayMs = 700 * attempt;
+                    if (!SleepInterruptible(delayMs))
+                    {
+                        throw new VncConnectException("Connection cancelled.", ex);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ClientLog.Write("relay connect failed (attempt " + attempt + "): " + ex.Message);
+                    if (attempt >= maxAttempts || closing)
+                    {
+                        throw new VncConnectException("Could not connect to the OpenRMM remote relay: " + ex.Message, ex, true);
+                    }
+                    if (!SleepInterruptible(700 * attempt))
+                    {
+                        throw new VncConnectException("Connection cancelled.", ex);
+                    }
+                }
+            }
+        }
+
+        private bool SleepInterruptible(int milliseconds)
+        {
+            int waited = 0;
+            while (waited < milliseconds)
+            {
+                if (closing) return false;
+                int step = Math.Min(100, milliseconds - waited);
+                Thread.Sleep(step);
+                waited += step;
+            }
+            return !closing;
+        }
+
+        private void CompleteConnect(Stream networkStream)
+        {
+            DoHandshake();
+
+            // ClientInit: shared desktop flag
+            WriteExact(new byte[] { (byte)(options.Shared ? 1 : 0) });
+
+            // ServerInit
+            int width = reader.ReadU16();
+            int height = reader.ReadU16();
+            ValidateDimensions(width, height);
+            reader.Skip(16); // server's native pixel format; we override it below
+            uint nameLength = reader.ReadU32();
+            if (nameLength > 1048576) throw new VncProtocolException("Server sent an oversized desktop name.");
+            string name = DecodeLatin1(reader.ReadBytes((int)nameLength));
+            lock (stateLock) desktopName = name;
+
+            lock (fbLock)
+            {
+                framebuffer = new byte[width * height * 4];
+                fbWidth = width;
+                fbHeight = height;
+            }
+
+            connected = true;
+            clock.Start();
+
+            SendSetPixelFormat();
+            SendSetEncodings();
+            RequestUpdate(false, 0, 0, width, height);
         }
 
         private void DoHandshake()
@@ -658,7 +766,7 @@ namespace GoVnc
 
         private void UpgradeToTls()
         {
-            NetworkStream raw = rawStream;
+            Stream raw = rawStream;
             if (raw == null) throw new VncConnectException("TLS upgrade failed: the network stream is not available.");
 
             byte[] capturedCertificateData = null;
@@ -1064,6 +1172,9 @@ namespace GoVnc
                     case EncodingCursor:
                         cursor = ReadCursor(x, y, w, h);
                         break;
+                    case EncodingClipboardUtf8:
+                        utf8ClipboardSupported = true;
+                        break;
                     case EncodingLastRect:
                         // Not advertised, but if a server sends it, it marks the end of the update.
                         i = rectangleCount;
@@ -1324,7 +1435,10 @@ namespace GoVnc
             uint length = reader.ReadU32();
             if (length > 16 * 1024 * 1024) throw new VncProtocolException("Server sent an oversized clipboard text.");
             byte[] data = reader.ReadBytes((int)length);
-            RaiseClipboardReceived(DecodeLatin1(data));
+            string text = utf8ClipboardSupported
+                ? Encoding.UTF8.GetString(data)
+                : DecodeLatin1(data);
+            RaiseClipboardReceived(text);
         }
 
         // ------------------------------------------------------------------
@@ -1430,16 +1544,17 @@ namespace GoVnc
 
         /// <summary>
         /// Sends ClientCutText (message type 6) to update the server-side clipboard.
-        /// RFB 3.x defines cut text as ISO-8859-1 with '\n' line endings; the caller
-        /// should normalize line endings and keep the text within MaxClipboardBytes.
-        /// Characters outside Latin-1 are replaced with '?' by the encoder.
+        /// Newer GoVNC servers negotiate UTF-8 via EncodingClipboardUtf8; older
+        /// RFB servers fall back to ISO-8859-1. Callers normalize line endings to
+        /// '\n' and keep the encoded text within MaxClipboardBytes.
         /// Returns false when not connected, when the text is too large, or on a send error.
         /// </summary>
         public bool SendClientCutText(string text)
         {
             if (!IsConnected) return false;
             if (text == null) text = "";
-            byte[] data = Encoding.GetEncoding(28591).GetBytes(text);
+            Encoding encoding = utf8ClipboardSupported ? Encoding.UTF8 : Encoding.GetEncoding(28591);
+            byte[] data = encoding.GetBytes(text);
             if (data.Length > MaxClipboardBytes) return false;
 
             byte[] message = new byte[8 + data.Length];
@@ -1519,9 +1634,10 @@ namespace GoVnc
         {
             try
             {
-                // The read timeout must be set on the underlying TCP stream: SslStream wraps it.
+                // The read timeout can only be set on the underlying TCP stream; relay
+                // streams are WebSocket-backed and rely on close/expiry instead.
                 NetworkStream s;
-                lock (stateLock) s = rawStream;
+                lock (stateLock) s = rawStream as NetworkStream;
                 if (s != null) s.ReadTimeout = milliseconds <= 0 ? Timeout.Infinite : milliseconds;
             }
             catch (Exception)

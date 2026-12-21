@@ -583,7 +583,8 @@ namespace GoVnc
                          cliOptions.HasPassword ? cliOptions.Password : "",
                          cliOptions.HasPassword,
                          !cliOptions.NoPasswordPrompt,
-                         !cliOptions.Exclusive);
+                         !cliOptions.Exclusive,
+                         cliOptions.RelayUrl);
         }
 
         private void ConnectFromInputs()
@@ -610,10 +611,11 @@ namespace GoVnc
 
             bool hasPassword = passwordBox.Text.Length > 0;
             StartConnect(host, port, passwordBox.Text, hasPassword,
-                         !cliOptions.NoPasswordPrompt, !cliOptions.Exclusive);
+                         !cliOptions.NoPasswordPrompt, !cliOptions.Exclusive, "");
         }
 
-        private void StartConnect(string host, int port, string password, bool hasPassword, bool allowPrompt, bool shared)
+        private void StartConnect(string host, int port, string password, bool hasPassword, bool allowPrompt, bool shared,
+                                  string relayUrl)
         {
             StopReconnectWait();
             reconnectAttempt = 0;
@@ -623,6 +625,7 @@ namespace GoVnc
             RfbClientOptions options = new RfbClientOptions();
             options.Host = host;
             options.Port = port;
+            options.RelayUrl = relayUrl ?? "";
             options.Password = password ?? "";
             options.HasPassword = hasPassword;
             options.Username = cliOptions.HasUsername ? (cliOptions.Username ?? "") : "";
@@ -632,7 +635,13 @@ namespace GoVnc
 
             sessionOptions = options;
             sessionAllowPrompt = allowPrompt;
-            connectedEndpoint = FormatEndpoint(host, port);
+            connectedEndpoint = string.IsNullOrEmpty(options.RelayUrl)
+                ? FormatEndpoint(host, port)
+                : "OpenRMM remote session";
+            if (!string.IsNullOrEmpty(options.RelayUrl))
+            {
+                cliOptions.AutoReconnect = false;
+            }
             BeginConnectionAttempt(false);
         }
 
@@ -986,6 +995,7 @@ namespace GoVnc
 
         private void PostConnected(int gen, RfbClient c)
         {
+            ClientLog.Write("connected to " + connectedEndpoint);
             PostToUi(delegate
             {
                 if (gen != generation || !IsCurrent(gen, c) || !c.IsConnected) return;
@@ -1051,11 +1061,13 @@ namespace GoVnc
                 {
                     statusLabel.Text = "Disconnected";
                     view.SetOverlay("GoVNC", "Enter a host and port above, then click Connect.");
+                    ClientLog.Write("disconnected");
                 }
                 else
                 {
                     string title = failure is VncAuthenticationException ? "Authentication failed" : "Connection failed";
                     string message = FormatError(failure);
+                    ClientLog.Write("connection failed: " + failure.GetType().Name + ": " + message);
                     statusLabel.Text = title;
                     view.SetOverlay(title, message);
                     if (fullScreen) view.ShowToast(message, 5000);
@@ -1498,7 +1510,7 @@ namespace GoVnc
             }
 
             string wireText = NormalizeClipboardForWire(localText);
-            if (wireText.Length > RfbClient.MaxClipboardBytes)
+            if (Encoding.UTF8.GetByteCount(wireText) > RfbClient.MaxClipboardBytes)
             {
                 lastSyncedClipboard = localText;
                 view.ShowToast("Clipboard text is too large to send (1 MB limit).", 2500);
@@ -1552,7 +1564,7 @@ namespace GoVnc
                 return;
             }
             string wireText = NormalizeClipboardForWire(localText);
-            if (wireText.Length > RfbClient.MaxClipboardBytes)
+            if (Encoding.UTF8.GetByteCount(wireText) > RfbClient.MaxClipboardBytes)
             {
                 view.ShowToast("Clipboard text is too large to send (1 MB limit).", 2500);
                 return;

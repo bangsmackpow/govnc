@@ -43,6 +43,23 @@ Invoke-Csc $appArgs
 $appInfo = Get-Item $appOut
 Write-Output ("Built {0} ({1:N0} bytes)" -f $appInfo.FullName, $appInfo.Length)
 
+$serverOut = Join-Path $root 'dist\GoVNCServer.exe'
+$serverArgs = @(
+    '/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/unsafe', '/warn:4', '/codepage:65001',
+    ('/win32manifest:' + (Join-Path $root 'app.manifest')),
+    ('/win32icon:' + (Join-Path $root 'assets\govnc.ico')),
+    ('/out:' + $serverOut),
+    '/reference:System.dll', '/reference:System.Core.dll', '/reference:System.Drawing.dll',
+    '/reference:System.Windows.Forms.dll', '/reference:System.Security.dll',
+    (Join-Path $root 'src\WsStream.cs'),
+    (Join-Path $root 'server\ZrleEncoder.cs'),
+    (Join-Path $root 'server\CursorCapture.cs'),
+    (Join-Path $root 'server\GoVncServer.cs')
+)
+Invoke-Csc $serverArgs
+$serverInfo = Get-Item $serverOut
+Write-Output ("Built {0} ({1:N0} bytes)" -f $serverInfo.FullName, $serverInfo.Length)
+
 if ($Tests) {
     # The TLS mock tests need a throwaway self-signed localhost certificate. It is
     # generated locally into the git-ignored tests\TestCert.cs by Windows PowerShell.
@@ -61,6 +78,7 @@ if ($Tests) {
         '/reference:System.IO.Compression.dll',
         (Join-Path $root 'src\DeflateDecoder.cs'), (Join-Path $root 'src\ZrleDecoder.cs'),
         (Join-Path $root 'src\RfbReader.cs'), (Join-Path $root 'src\VncAuth.cs'),
+        (Join-Path $root 'src\WsStream.cs'), (Join-Path $root 'src\ClientLog.cs'),
         (Join-Path $root 'src\RfbClient.cs'), (Join-Path $root 'tests\TestCert.cs'),
         (Join-Path $root 'tests\ProtocolTests.cs')
     )
@@ -72,6 +90,7 @@ if ($Tests) {
         '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll',
         (Join-Path $root 'src\DeflateDecoder.cs'), (Join-Path $root 'src\ZrleDecoder.cs'),
         (Join-Path $root 'src\RfbReader.cs'), (Join-Path $root 'src\VncAuth.cs'),
+        (Join-Path $root 'src\WsStream.cs'), (Join-Path $root 'src\ClientLog.cs'),
         (Join-Path $root 'src\RfbClient.cs'), (Join-Path $root 'src\CursorBuilder.cs'),
         (Join-Path $root 'tests\CursorBuilderTests.cs')
     )

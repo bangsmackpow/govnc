@@ -1,21 +1,69 @@
 # GoVNC
 
-A small, portable Windows VNC viewer: **one EXE, no installer, no admin rights, no UAC prompt**.
+A small, portable VNC viewer and on-demand server. The **legacy Windows implementation** (C# / .NET Framework
+4.8, version **1.3.8**) is the current source of the shipping Windows viewer (`GoVNC.exe`) and headless server
+(`GoVNCServer.exe`) used by OpenRMM. The **Go 2.0 cross-platform rewrite** is in progress in this repository
+(`cmd/govnc`, `cmd/govnc-server`, Linux/macOS/Windows targets); see [Go cross-platform rewrite](#go-cross-platform-rewrite).
+
 It connects to classic VNC servers such as **TightVNC, TigerVNC and UltraVNC**, with **ZRLE** compression and
 **VeNCrypt/TLS** encryption when the server offers them.
 
 **Repository:** https://github.com/bangsmackpow/govnc
 
-- **Download:** [GoVNC 1.1.0 release](https://github.com/bangsmackpow/govnc/releases/tag/v1.1.0) - `GoVNC.exe`
-  attached (134,656 bytes, SHA-256 `F14600F93FE80B0E6F7EFB16F0D2D7D09FE2F8DF3F939E8BC9F77357EE5296AF`).
-- **Source build:** [`dist/GoVNC.exe`](dist/GoVNC.exe) in the repository (version **1.1.0.0**, about 135 KB,
-  single file). Download and run it; no installation needed.
-- **Runtime:** .NET Framework 4.8, which is built into Windows 10 (1903+) and Windows 11. Nothing else to deploy.
-- **Elevation:** `asInvoker` manifest. Launched from a standard user account, the process token reports
-  `TokenElevation = 0`.
-- **No external dependencies:** no DLLs, config files, registry writes, or installer.
+- **Legacy Windows source build:** `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1` produces
+  `dist\GoVNC.exe` and `dist\GoVNCServer.exe` (version **1.3.8**, .NET Framework 4.x `csc.exe`).
+- **Runtime (legacy C#):** .NET Framework 4.8, which is built into Windows 10 (1903+) and Windows 11.
+- **Elevation (legacy C#):** `asInvoker` manifest for the viewer; the server is launched on demand by the
+  OpenRMM agent in the active user session.
+- **No external dependencies:** no DLLs, config files, or installer required for the portable viewer. (The legacy
+  viewer registers its per-user `govnc://` handler on first run.)
 
 ![GoVNC connected over VeNCrypt/TLS with ZRLE](artifacts/ui-11-vencrypt.png)
+
+## OpenRMM client/server extensions (legacy 1.3.8)
+
+The legacy C# source in `src/` and `server/` adds the OpenRMM remote-support pieces on top of the 1.1 viewer:
+
+- `src/WsStream.cs` adds a WebSocket binary-stream transport; `GoVNC.exe --relay <wss-url>` connects to an
+  OpenRMM `RemoteSession` relay instead of a TCP host.
+- Running `GoVNC.exe` normally copies it to `%LOCALAPPDATA%\OpenRMM\GoVNC.exe` and registers a per-user
+  `govnc://` URL handler (HKCU, no admin required) pointing at that stable path. `GoVNC.exe --register-protocol`
+  does the same without opening the UI. Supported URI (relay/ticket/fingerprint live in the fragment so they are
+  never sent in an HTTP request; legacy query links are also parsed):
+  `govnc://connect#relay=<urlencoded wss relay URL with #ticket=...&fingerprint=...>`.
+- GoVNC 1.3.7 added stable self-install/registration and compatibility fixes for old handlers.
+- GoVNC 1.3.8 reuses ZRLE/frame buffers, avoids per-tile allocations and full-frame copies, fixes per-session
+  output-buffer growth, and uses larger relay chunks with a reusable receive buffer.
+- `server/GoVncServer.cs` is the on-demand headless RFB 3.8 server (`GoVNCServer.exe`): GDI virtual-screen
+  capture, ZRLE/Raw updates, mouse/keyboard injection, clipboard sync, outbound relay WebSocket only, and
+  **VeNCrypt 0.2 X509None (TLS 1.2)** with an ephemeral self-signed certificate per session. The certificate
+  SHA-256 fingerprint is written for the agent (`GOVNC_TLS_FINGERPRINT_FILE`) and logged as
+  `tls-fingerprint=<hex>`; the viewer pins it from `--tls-fingerprint` or the relay URL fragment. It has no
+  listening socket and is expected to be launched only by the OpenRMM agent for an approved session. It requires
+  an active logged-in interactive Windows desktop session.
+
+## Go cross-platform rewrite
+
+The 2.0 rewrite replaces the Windows-only C# viewer/server with cross-platform Go binaries using a **Gio**
+viewer and platform capture/input backends (pure Go on Windows and Linux/X11, minimal native Swift/Objective-C
+helper for macOS capture/input, future PipeWire support for Wayland).
+
+Current scaffold:
+
+- `go.mod` / `cmd/govnc` / `cmd/govnc-server`
+- `internal/relayuri` — `govnc://` URI and relay/ticket/fingerprint parsing
+- `internal/session` — OpenRMM agent environment contract for `govnc-server`
+
+```bash
+go test ./...
+go build ./cmd/govnc ./cmd/govnc-server
+```
+
+GitHub Actions builds and tests the Go binaries on Linux, macOS and Windows (`.github/workflows/ci.yml`). Tagged
+releases (`.github/workflows/release.yml`) publish portable Windows EXE/MSI, Linux binaries/packages and macOS
+app/package artifacts plus `govnc-release-manifest.json` and `SHA256SUMS`. The legacy C# build also runs on
+Windows CI during the transition. Authenticode signing and Apple Developer ID signing/notarization are not wired
+yet; certificate signing steps can be added once those secrets are available.
 
 ## Quick start
 

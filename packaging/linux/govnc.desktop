@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=GoVNC
+Comment=OpenRMM VNC viewer
+Exec=govnc %u
+Type=Application
+Terminal=false
+Categories=Network;RemoteAccess;
+MimeType=x-scheme-handler/govnc;

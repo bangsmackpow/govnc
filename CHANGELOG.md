@@ -2,6 +2,26 @@
 
 All notable changes to GoVNC are documented here.
 
+## [1.3.8] - 2026-12-21
+
+OpenRMM remote-support extensions for the Windows C# implementation.
+
+### Added
+
+- WebSocket relay transport (`WsStream.cs`) and `govnc://` per-user URL/protocol registration, including
+  fragment-encoded relay/ticket/fingerprint links for OpenRMM remote sessions.
+- On-demand headless `GoVNCServer.exe` (RFB 3.8, GDI capture, ZRLE/Raw, input injection, clipboard sync,
+  outbound WebSocket relay, VeNCrypt X509None TLS with ephemeral per-session certificate and fingerprint file).
+- Server-side support in `build.ps1`, plus secure-desktop/SAS bridge integration for logon/lock-screen support.
+- Cross-platform Go rewrite scaffold (`cmd/govnc`, `cmd/govnc-server`, `internal/relayuri`, `internal/session`)
+  and GitHub Actions CI/release workflows for Windows, Linux and macOS artifacts.
+
+### Changed
+
+- Viewer 1.3.8 reuses ZRLE/frame buffers, avoids per-tile allocations and full-frame copies, fixes per-session
+  output-buffer growth, and uses larger relay chunks with a reusable receive buffer.
+- GoVNC 1.3.7 added stable self-install/registration and compatibility fixes for old protocol handlers.
+
 ## [1.1.0] - 2026-12-17
 
 First public release.

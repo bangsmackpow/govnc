@@ -420,7 +420,7 @@ namespace GoVnc.Tests
                     AssertEqual((int)8, server.PixelFormatPayload[11], "green shift");
                     AssertEqual((int)0, server.PixelFormatPayload[12], "blue shift");
 
-                    int[] expectedEncodings = new int[] { 16, 5, 1, 2, 0, -223, -239 };
+                    int[] expectedEncodings = new int[] { 16, 5, 1, 2, 0, -223, -239, -31001 };
                     AssertEqual(expectedEncodings.Length, server.ClientEncodings.Count, "advertised encoding count");
                     for (int i = 0; i < expectedEncodings.Length; i++)
                     {

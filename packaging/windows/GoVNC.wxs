@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="GoVNC"
+    Manufacturer="BuiltNetwork"
+    Version="$(var.Version)"
+    UpgradeCode="6e9c2a1b-7a0d-4e4d-9a9a-6a5f4a6f6f10"
+    Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of GoVNC is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="OpenRMMDir" Name="OpenRMM">
+        <Component Id="GoVNCExe" Guid="4a6c3d2e-8b1f-4c6a-9d0e-2f7a5b8c9d01">
+          <File Id="GoVNCExeFile" Source="$(var.SourceDir)\GoVNC.exe" KeyPath="yes">
+            <Shortcut
+              Id="StartMenuShortcut"
+              Directory="ProgramMenuDir"
+              Name="GoVNC"
+              WorkingDirectory="OpenRMMDir"
+              Advertise="yes" />
+          </File>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ProgramMenuDir" Name="GoVNC" />
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="GoVNC" Level="1">
+      <ComponentRef Id="GoVNCExe" />
+    </Feature>
+  </Package>
+</Wix>

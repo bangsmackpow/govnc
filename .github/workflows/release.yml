@@ -1,0 +1,162 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Set version
+        id: version
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          if ("${{ github.event_name }}" -ne "push" -or $version -eq "") { $version = "0.0.0-dev" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build Windows binaries
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          New-Item -ItemType Directory -Force dist/windows | Out-Null
+          $ldflags = "-s -w -X github.com/bangsmackpow/govnc/internal/buildinfo.Version=$version"
+          go build -trimpath -ldflags $ldflags -o dist/windows/GoVNC.exe ./cmd/govnc
+          go build -trimpath -ldflags $ldflags -o dist/windows/GoVNCServer.exe ./cmd/govnc-server
+      - name: Install WiX
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.*
+          "$env:USERPROFILE\.dotnet\tools" >> $env:GITHUB_PATH
+      - name: Build viewer MSI
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $wixVersion = "2.0.0"
+          if ($version -match '^\d+\.\d+\.\d+') { $wixVersion = $Matches[0] }
+          wix build packaging/windows/GoVNC.wxs `
+            -d Version=$wixVersion `
+            -d SourceDir=dist/windows `
+            -o "dist/windows/GoVNC-$version-x64.msi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Set version
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [ "${{ github.event_name }}" != "push" ]; then version="0.0.0-dev"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build Linux binaries
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          ldflags="-s -w -X github.com/bangsmackpow/govnc/internal/buildinfo.Version=$version"
+          mkdir -p dist/linux
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-linux-$arch" ./cmd/govnc
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-server-linux-$arch" ./cmd/govnc-server
+          done
+      - name: Install nFPM
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+      - name: Build .deb and .rpm packages
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          mkdir -p "$HOME/go/bin"
+          export PATH="$HOME/go/bin:$PATH"
+          chmod +x scripts/build-linux-packages.sh packaging/linux/postinstall.sh
+          scripts/build-linux-packages.sh "$version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist
+
+  darwin:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Set version
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [ "${{ github.event_name }}" != "push" ]; then version="0.0.0-dev"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build universal macOS binaries
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          ldflags="-s -w -X github.com/bangsmackpow/govnc/internal/buildinfo.Version=$version"
+          mkdir -p dist/darwin build/darwin
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "build/darwin/govnc-$arch" ./cmd/govnc
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "build/darwin/govnc-server-$arch" ./cmd/govnc-server
+          done
+          lipo -create build/darwin/govnc-amd64 build/darwin/govnc-arm64 -output dist/darwin/govnc-darwin-universal
+          lipo -create build/darwin/govnc-server-amd64 build/darwin/govnc-server-arm64 -output dist/darwin/govnc-server-darwin-universal
+          chmod +x dist/darwin/govnc-darwin-universal dist/darwin/govnc-server-darwin-universal
+      - name: Assemble GoVNC.app and pkg
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          app="dist/darwin/GoVNC.app"
+          rm -rf build/darwin/pkgroot "$app"
+          mkdir -p "$app/Contents/MacOS"
+          cp dist/darwin/govnc-darwin-universal "$app/Contents/MacOS/GoVNC"
+          chmod +x "$app/Contents/MacOS/GoVNC"
+          sed "s/@@VERSION@@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+          (cd dist/darwin && zip -qry "GoVNC-$version-universal.zip" GoVNC.app)
+          mkdir -p build/darwin/pkgroot/Applications
+          cp -R "$app" build/darwin/pkgroot/Applications/
+          pkgbuild --root build/darwin/pkgroot --identifier com.builtnetwork.govnc.viewer --version "$version" --install-location / "dist/darwin/GoVNC-$version-universal.pkg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-darwin
+          path: dist
+
+  release:
+    needs: [windows, linux, darwin]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Build release manifest and checksums
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [ "${{ github.event_name }}" != "push" ]; then version="0.0.0-dev"; fi
+          node scripts/release-manifest.mjs dist "$version" dist/govnc-release-manifest.json
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/windows/*
+            dist/linux/*
+            dist/darwin/*
+            dist/govnc-release-manifest.json
+            dist/SHA256SUMS

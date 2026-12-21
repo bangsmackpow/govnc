@@ -6,3 +6,6 @@ brag-output/composition/.hyperframes/
 brag-output/composition/.thumbnails/
 brag-output/composition/.waveform-cache/
 *.user
+
+# Go release build scratch
+build/
