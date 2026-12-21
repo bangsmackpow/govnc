@@ -48,11 +48,14 @@ The 2.0 rewrite replaces the Windows-only C# viewer/server with cross-platform G
 viewer and platform capture/input backends (pure Go on Windows and Linux/X11, minimal native Swift/Objective-C
 helper for macOS capture/input, future PipeWire support for Wayland).
 
-Current scaffold:
+Current scaffold and implemented protocol core:
 
-- `go.mod` / `cmd/govnc` / `cmd/govnc-server`
+- `go.mod` / `cmd/govnc` / `cmd/govnc-server` (entry points still minimal while UI/capture backends are built)
 - `internal/relayuri` — `govnc://` URI and relay/ticket/fingerprint parsing
 - `internal/session` — OpenRMM agent environment contract for `govnc-server`
+- `internal/zrle` — incremental raw DEFLATE/zlib stream decoder, ZRLE tile encoder/decoder, and cross-rectangle sync-flushed encoding
+- `internal/relayws` — bounded-chunk WebSocket binary stream with ticket auth header and retry error classification
+- `internal/rfb` — RFB 3.3/3.7/3.8 handshake, None/VNC Authentication/VeNCrypt X509None/X509Vnc/X509Plain over TLS with SHA-256 pinning, Raw/CopyRect/RRE/Hextile/ZRLE decoding, cursor/clipboard/input messages, and the RFB 3.8 + VeNCrypt headless server. Integration tests exercise client and server over TLS, including ZRLE frames, cursor, input events, clipboard, incremental damage updates, and fingerprint mismatch rejection.
 
 ```bash
 go test ./...

@@ -2,6 +2,13 @@
 
 All notable changes to GoVNC are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Go 2.0 protocol core: `internal/zrle` (incremental DEFLATE + ZRLE tiles), `internal/relayws` (OpenRMM relay WebSocket stream), and `internal/rfb` (RFB client/server, VeNCrypt/TLS pinning, VNC auth, cursor/clipboard/input, Raw/CopyRect/RRE/Hextile/ZRLE).
+- In-process TLS integration tests covering client/server handshake, ZRLE framebuffer updates, cursor, incremental damage, input events, clipboard, and fingerprint mismatch handling.
+
 ## [1.3.8] - 2026-12-21
 
 OpenRMM remote-support extensions for the Windows C# implementation.
