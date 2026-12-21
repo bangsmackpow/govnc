@@ -3,11 +3,12 @@
 package platform
 
 import (
+	"bufio"
 	"bytes"
-	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,41 +22,80 @@ func startXvfb(t *testing.T) string {
 	if err != nil {
 		t.Skip("Xvfb not installed; skipping X11 integration test")
 	}
-	for disp := 90; disp < 110; disp++ {
-		if _, err := os.Stat(fmt.Sprintf("/tmp/.X11-unix/X%d", disp)); err == nil {
-			continue
-		}
-		display := fmt.Sprintf(":%d", disp)
-		cmd := exec.Command(bin, display, "-screen", "0", "1024x768x24", "-nolisten", "tcp")
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if err := cmd.Start(); err != nil {
-			t.Fatalf("start Xvfb: %v", err)
-		}
-		stopped := false
-		stop := func() {
-			if stopped {
-				return
-			}
-			stopped = true
-			_ = cmd.Process.Kill()
-			_, _ = cmd.Process.Wait()
-		}
-		t.Cleanup(stop)
-		t.Setenv("DISPLAY", display)
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			conn, err := xgb.NewConn()
-			if err == nil {
-				conn.Close()
-				return display
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		stop()
-		t.Logf("Xvfb on display %s did not become ready: %s", display, strings.TrimSpace(stderr.String()))
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create Xvfb display pipe: %v", err)
 	}
-	t.Fatal("could not start Xvfb on displays :90-:109")
+	// -displayfd asks Xvfb to pick a free display and write its number once it
+	// is listening, which avoids races with stale locks/sockets.
+	cmd := exec.Command(bin, "-displayfd", "3", "-screen", "0", "1024x768x24", "-nolisten", "tcp", "-noreset")
+	cmd.ExtraFiles = []*os.File{writer}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		_ = reader.Close()
+		_ = writer.Close()
+		t.Fatalf("start Xvfb: %v", err)
+	}
+	_ = writer.Close()
+	stopped := false
+	var waitDone chan struct{}
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		if cmd.Process != nil {
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			select {
+			case <-waitDone:
+			case <-time.After(2 * time.Second):
+				_ = cmd.Process.Kill()
+				<-waitDone
+			}
+		}
+		_ = reader.Close()
+	}
+	waitDone = make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(waitDone)
+	}()
+	t.Cleanup(stop)
+
+	displayCh := make(chan string, 1)
+	go func() {
+		scanner := bufio.NewScanner(reader)
+		if scanner.Scan() {
+			displayCh <- strings.TrimSpace(scanner.Text())
+		}
+	}()
+	var display string
+	select {
+	case number := <-displayCh:
+		if number == "" {
+			stop()
+			t.Fatalf("Xvfb returned an empty display number: %s", strings.TrimSpace(stderr.String()))
+		}
+		display = ":" + number
+	case <-waitDone:
+		t.Fatalf("Xvfb exited before reporting a display number: %s", strings.TrimSpace(stderr.String()))
+	case <-time.After(10 * time.Second):
+		stop()
+		t.Fatalf("Xvfb did not report a display number: %s", strings.TrimSpace(stderr.String()))
+	}
+	t.Setenv("DISPLAY", display)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err := xgb.NewConn()
+		if err == nil {
+			conn.Close()
+			return display
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	stop()
+	t.Fatalf("Xvfb on display %s did not become connectable: %s", display, strings.TrimSpace(stderr.String()))
 	return ""
 }
 
