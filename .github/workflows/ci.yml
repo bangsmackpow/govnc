@@ -42,6 +42,13 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           mkdir -p build/darwin
+          for arch in amd64 arm64; do
+            CGO_ENABLED=1 GOOS=darwin GOARCH="$arch" go build -o "build/darwin/govnc-$arch" ./cmd/govnc
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -o "build/darwin/govnc-server-$arch" ./cmd/govnc-server
+          done
+          lipo -create build/darwin/govnc-amd64 build/darwin/govnc-arm64 -output build/darwin/govnc-darwin-universal
+          lipo -create build/darwin/govnc-server-amd64 build/darwin/govnc-server-arm64 -output build/darwin/govnc-server-darwin-universal
+          file build/darwin/govnc-darwin-universal build/darwin/govnc-server-darwin-universal
           for target in arm64 x86_64; do
             xcrun --sdk macosx swiftc -O -swift-version 5 -target "$target-apple-macos14.0" -o "build/darwin/govnc-helper-$target" native/darwin/main.swift
           done
