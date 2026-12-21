@@ -1,0 +1,249 @@
+//go:build linux
+
+package platform
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"image"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+
+	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/xproto"
+	"github.com/jezek/xgb/xtest"
+)
+
+type linuxBackend struct {
+	mu          sync.Mutex
+	conn        *xgb.Conn
+	root        xproto.Window
+	width       int
+	height      int
+	pointerMask byte
+	keycodes    map[uint32]keyBinding
+	shiftKey    byte
+}
+
+type keyBinding struct {
+	keycode byte
+	shift   bool
+}
+
+func Open() (Backend, error) {
+	if strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "wayland") || (os.Getenv("WAYLAND_DISPLAY") != "" && os.Getenv("GOVNC_ALLOW_XWAYLAND") == "") {
+		return nil, errors.New("Wayland sessions are not supported yet by GoVNC; use an X11/Xorg session")
+	}
+	display := strings.TrimSpace(os.Getenv("DISPLAY"))
+	if display == "" {
+		return nil, errors.New("no X11 DISPLAY is available for the active graphical session")
+	}
+	conn, err := xgb.NewConn()
+	if err != nil {
+		return nil, fmt.Errorf("connect to X11 display %s: %w", display, err)
+	}
+	setup := xproto.Setup(conn)
+	screen := setup.DefaultScreen(conn)
+	if screen == nil {
+		conn.Close()
+		return nil, errors.New("X11 display has no default screen")
+	}
+	if err := xtest.Init(conn); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("X11 XTEST extension unavailable: %w", err)
+	}
+	b := &linuxBackend{
+		conn:     conn,
+		root:     screen.Root,
+		width:    int(screen.WidthInPixels),
+		height:   int(screen.HeightInPixels),
+		keycodes: make(map[uint32]keyBinding),
+	}
+	b.loadKeymap(int(setup.MinKeycode), int(setup.MaxKeycode))
+	return b, nil
+}
+
+func (b *linuxBackend) loadKeymap(minKeycode, maxKeycode int) {
+	reply, err := xproto.GetKeyboardMapping(b.conn, xproto.Keycode(minKeycode), byte(maxKeycode-minKeycode+1)).Reply()
+	if err != nil || reply == nil || reply.KeysymsPerKeycode == 0 {
+		return
+	}
+	cols := int(reply.KeysymsPerKeycode)
+	for idx, keysym := range reply.Keysyms {
+		if keysym == 0 {
+			continue
+		}
+		keycode := byte(minKeycode + idx/cols)
+		col := idx % cols
+		ks := uint32(keysym)
+		if ks == 0xFFE1 {
+			b.shiftKey = keycode
+		}
+		existing, ok := b.keycodes[ks]
+		if !ok || col == 0 || (col == 1 && existing.shift && !existing.isBase()) {
+			b.keycodes[ks] = keyBinding{keycode: keycode, shift: col == 1}
+		}
+	}
+	// Prefer unshifted bindings where available.
+	for idx, keysym := range reply.Keysyms {
+		if keysym == 0 {
+			continue
+		}
+		col := idx % cols
+		if col == 0 {
+			b.keycodes[uint32(keysym)] = keyBinding{keycode: byte(minKeycode + idx/cols)}
+		}
+	}
+}
+
+func (k keyBinding) isBase() bool { return !k.shift }
+
+func (b *linuxBackend) Capture() (*image.RGBA, error) {
+	reply, err := xproto.GetImage(
+		b.conn,
+		xproto.ImageFormatZPixmap,
+		xproto.Drawable(b.root),
+		0, 0,
+		uint16(b.width), uint16(b.height),
+		0xFFFFFFFF,
+	).Reply()
+	if err != nil {
+		return nil, fmt.Errorf("X11 GetImage: %w", err)
+	}
+	if len(reply.Data) < b.width*b.height*4 {
+		return nil, fmt.Errorf("X11 GetImage returned %d bytes for %dx%d", len(reply.Data), b.width, b.height)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, b.width, b.height))
+	// Common X11 true-colour little-endian layout: B,G,R,X bytes per pixel.
+	for i := 0; i+3 < len(reply.Data); i += 4 {
+		img.Pix[i] = reply.Data[i+2]
+		img.Pix[i+1] = reply.Data[i+1]
+		img.Pix[i+2] = reply.Data[i]
+		img.Pix[i+3] = 255
+	}
+	return img, nil
+}
+
+func (b *linuxBackend) Cursor() *CursorImage { return nil }
+
+func (b *linuxBackend) fakeInput(eventType, detail byte, x, y int16) {
+	_ = xtest.FakeInputChecked(b.conn, eventType, detail, 0, b.root, x, y, 0).Check()
+	b.conn.Sync()
+}
+
+func (b *linuxBackend) InjectKey(keysym uint32, down bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	binding, ok := b.keycodes[keysym]
+	if !ok {
+		// Try Unicode keysym aliases for printable Latin-1 characters.
+		if keysym >= 0x20 && keysym <= 0x7E {
+			binding, ok = b.keycodes[keysym]
+		}
+		if !ok {
+			return
+		}
+	}
+	eventType := byte(xproto.KeyRelease)
+	if down {
+		eventType = xproto.KeyPress
+		if binding.shift && b.shiftKey != 0 {
+			b.fakeInput(xproto.KeyPress, b.shiftKey, 0, 0)
+		}
+	}
+	b.fakeInput(eventType, binding.keycode, 0, 0)
+	if !down && binding.shift && b.shiftKey != 0 {
+		b.fakeInput(xproto.KeyRelease, b.shiftKey, 0, 0)
+	}
+}
+
+func (b *linuxBackend) InjectPointer(mask byte, x, y int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	if x >= b.width {
+		x = b.width - 1
+	}
+	if y >= b.height {
+		y = b.height - 1
+	}
+	b.fakeInput(xproto.MotionNotify, 0, int16(x), int16(y))
+	prev := b.pointerMask
+	changed := prev ^ mask
+	sendButton := func(bit byte, button byte) {
+		if changed&bit == 0 {
+			return
+		}
+		if mask&bit != 0 {
+			b.fakeInput(xproto.ButtonPress, button, int16(x), int16(y))
+		} else {
+			b.fakeInput(xproto.ButtonRelease, button, int16(x), int16(y))
+		}
+	}
+	sendButton(1, 1)
+	sendButton(2, 2)
+	sendButton(4, 3)
+	if mask&8 != 0 && prev&8 == 0 {
+		b.fakeInput(xproto.ButtonPress, 4, int16(x), int16(y))
+		b.fakeInput(xproto.ButtonRelease, 4, int16(x), int16(y))
+	}
+	if mask&16 != 0 && prev&16 == 0 {
+		b.fakeInput(xproto.ButtonPress, 5, int16(x), int16(y))
+		b.fakeInput(xproto.ButtonRelease, 5, int16(x), int16(y))
+	}
+	b.pointerMask = mask &^ 24
+}
+
+func (b *linuxBackend) ReadClipboard() (string, error) {
+	if path, err := exec.LookPath("xclip"); err == nil {
+		cmd := exec.Command(path, "-selection", "clipboard", "-o")
+		cmd.Env = os.Environ()
+		out, err := cmd.Output()
+		if err != nil {
+			return "", nil
+		}
+		return string(out), nil
+	}
+	if path, err := exec.LookPath("xsel"); err == nil {
+		cmd := exec.Command(path, "--clipboard", "--output")
+		out, err := cmd.Output()
+		if err != nil {
+			return "", nil
+		}
+		return string(out), nil
+	}
+	return "", errors.New("xclip or xsel is required for X11 clipboard sync")
+}
+
+func (b *linuxBackend) WriteClipboard(text string) error {
+	if path, err := exec.LookPath("xclip"); err == nil {
+		cmd := exec.Command(path, "-selection", "clipboard", "-i")
+		cmd.Stdin = bytes.NewBufferString(text)
+		cmd.Env = os.Environ()
+		return cmd.Run()
+	}
+	if path, err := exec.LookPath("xsel"); err == nil {
+		cmd := exec.Command(path, "--clipboard", "--input")
+		cmd.Stdin = bytes.NewBufferString(text)
+		cmd.Env = os.Environ()
+		return cmd.Run()
+	}
+	return errors.New("xclip or xsel is required for X11 clipboard sync")
+}
+
+func (b *linuxBackend) Close() {
+	if b.conn != nil {
+		b.conn.Close()
+	}
+}
+
+var _ = binary.LittleEndian

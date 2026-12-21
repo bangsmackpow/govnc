@@ -50,9 +50,13 @@ helper for macOS capture/input, future PipeWire support for Wayland).
 
 Current scaffold and implemented protocol core:
 
-- `go.mod` / `cmd/govnc` / `cmd/govnc-server` (entry points still minimal while UI/capture backends are built)
+- `go.mod` / `cmd/govnc` / `cmd/govnc-server`
+- `internal/viewer` — Gio viewer (host/port/username/password connect bar, framebuffer rendering with Fit/1:1, pointer/keyboard injection, view-only and clipboard modes, relay auto-connect)
+- `internal/protocol` — per-user `govnc://` handler installation on Windows (HKCU + stable copy), Linux (`.desktop`/xdg-mime), and macOS (app bundle + LaunchServices)
+- `internal/endpoint` — host/port/display/IPv6 address parsing
 - `internal/relayuri` — `govnc://` URI and relay/ticket/fingerprint parsing
 - `internal/session` — OpenRMM agent environment contract for `govnc-server`
+- `internal/platform` — desktop capture/input/clipboard: pure-Go Windows GDI/SendInput/clipboard backend and Linux X11 backend (`xgb` + XTEST); Linux refuses Wayland/no-DISPLAY with a clear error. The macOS native ScreenCaptureKit/CGEvent helper is still pending.
 - `internal/zrle` — incremental raw DEFLATE/zlib stream decoder, ZRLE tile encoder/decoder, and cross-rectangle sync-flushed encoding
 - `internal/relayws` — bounded-chunk WebSocket binary stream with ticket auth header and retry error classification
 - `internal/rfb` — RFB 3.3/3.7/3.8 handshake, None/VNC Authentication/VeNCrypt X509None/X509Vnc/X509Plain over TLS with SHA-256 pinning, Raw/CopyRect/RRE/Hextile/ZRLE decoding, cursor/clipboard/input messages, and the RFB 3.8 + VeNCrypt headless server. Integration tests exercise client and server over TLS, including ZRLE frames, cursor, input events, clipboard, incremental damage updates, and fingerprint mismatch rejection.

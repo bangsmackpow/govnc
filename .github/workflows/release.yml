@@ -57,6 +57,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux GUI and ARM64 cross-build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc gcc-aarch64-linux-gnu libc6-dev-arm64-cross libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libegl1-mesa-dev libgles2-mesa-dev
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -72,10 +76,10 @@ jobs:
           version="${{ steps.version.outputs.version }}"
           ldflags="-s -w -X github.com/bangsmackpow/govnc/internal/buildinfo.Version=$version"
           mkdir -p dist/linux
-          for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-linux-$arch" ./cmd/govnc
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-server-linux-$arch" ./cmd/govnc-server
-          done
+          CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-linux-amd64" ./cmd/govnc
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-server-linux-amd64" ./cmd/govnc-server
+          CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-linux-arm64" ./cmd/govnc
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-server-linux-arm64" ./cmd/govnc-server
       - name: Install nFPM
         run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
       - name: Build .deb and .rpm packages
@@ -110,7 +114,7 @@ jobs:
           ldflags="-s -w -X github.com/bangsmackpow/govnc/internal/buildinfo.Version=$version"
           mkdir -p dist/darwin build/darwin
           for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "build/darwin/govnc-$arch" ./cmd/govnc
+            CGO_ENABLED=1 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "build/darwin/govnc-$arch" ./cmd/govnc
             CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "build/darwin/govnc-server-$arch" ./cmd/govnc-server
           done
           lipo -create build/darwin/govnc-amd64 build/darwin/govnc-arm64 -output dist/darwin/govnc-darwin-universal

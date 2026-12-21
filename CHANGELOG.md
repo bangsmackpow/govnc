@@ -8,6 +8,8 @@ All notable changes to GoVNC are documented here.
 
 - Go 2.0 protocol core: `internal/zrle` (incremental DEFLATE + ZRLE tiles), `internal/relayws` (OpenRMM relay WebSocket stream), and `internal/rfb` (RFB client/server, VeNCrypt/TLS pinning, VNC auth, cursor/clipboard/input, Raw/CopyRect/RRE/Hextile/ZRLE).
 - In-process TLS integration tests covering client/server handshake, ZRLE framebuffer updates, cursor, incremental damage, input events, clipboard, and fingerprint mismatch handling.
+- Gio viewer (`internal/viewer`, `cmd/govnc`) wired to the Go RFB client and relay transport, with protocol registration on Windows/Linux/macOS.
+- Headless server command wired to the relay, TLS fingerprint file, clipboard polling, session lifetime, and platform backend; pure-Go Windows GDI/SendInput/clipboard backend and Linux X11 backend (`xgb` + XTEST) implemented. Linux remote support targets X11 only and rejects Wayland/no-DISPLAY.
 
 ## [1.3.8] - 2026-12-21
 
