@@ -16,6 +16,22 @@ All notable changes to GoVNC are documented here.
 - macOS native backend: bundled Swift ScreenCaptureKit/CGEvent/NSPasteboard helper over stdin/stdout with permission preflight, Go backend wiring, `OpenRMMRemote.app` universal bundle packaging, and macOS CI helper compilation.
 - Legacy compatibility tests: Go RFB client against the legacy C# mock server across None/VNC/VeNCrypt modes, and opt-in legacy C# viewer against the Go server.
 - Linux X11 Xvfb integration tests and release manifest entries for linux-arm64 and macOS `OpenRMMRemote.app` artifacts.
+- `ROADMAP.md` with Milestone 1 manual exit checks and the Milestone 2–5 plan; expanded README coverage of Go 2.0 usage, server environment, platform support, security notes, and limitations.
+
+### Verification
+
+- Local Windows: `go vet ./...`, `go test ./...`, live Windows capture/cursor/clipboard smoke (`GOVNC_WINDOWS_DESKTOP_TEST=1`), legacy C# mock-server compatibility for None/VNC/VeNCrypt modes, and legacy C# viewer against the Go server over pinned TLS.
+- Local WSL Ubuntu: `go vet ./...`, `go test ./...`, native Gio viewer/server builds, and the Xvfb integration test passed 20 consecutive runs.
+- CI on `0775804`: Ubuntu, Windows, macOS (`macos-15`), native `ubuntu-24.04-arm`, and legacy Windows jobs passed; macOS compiled the universal Swift helper and verified universal Go binary builds.
+- Release workflow dry run (`workflow_dispatch`, run `50909938091`): Windows EXE/MSI, Linux amd64/arm64 binaries and `.deb`/`.rpm`, macOS universal `GoVNC.app`/`OpenRMMRemote.app` zips/pkgs, and release manifest/checksums built successfully (no release published).
+
+### Known limitations (Milestone 1)
+
+- macOS ScreenCaptureKit/CGEvent/NSPasteboard runtime behavior and TCC permission grants still require manual validation on real hardware; macOS captures the main display only.
+- Windows secure-desktop/UAC/lock-screen/SAS parity still requires agent-driven validation against the real OpenRMM agent.
+- Linux remote desktop is X11-only; Wayland is refused with an error. Linux and macOS server backends do not send cursor-shape pseudo-encodings (Windows does).
+- Artifacts are unsigned (Authenticode/Developer ID/notarization pending). Go 2.0 viewer lacks some legacy extras (screenshot saving, Send keys menu, full-screen auto-hide toolbar, fps/byte telemetry, persisted settings).
+- Legacy C# 1.3.8 remains the OpenRMM production pin until the manual exit checks and promotion steps in `ROADMAP.md` complete.
 
 ## [1.3.8] - 2026-12-21
 

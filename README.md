@@ -1,9 +1,18 @@
 # GoVNC
 
-A small, portable VNC viewer and on-demand server. The **legacy Windows implementation** (C# / .NET Framework
-4.8, version **1.3.8**) is the current source of the shipping Windows viewer (`GoVNC.exe`) and headless server
-(`GoVNCServer.exe`) used by OpenRMM. The **Go 2.0 cross-platform rewrite** is in progress in this repository
-(`cmd/govnc`, `cmd/govnc-server`, Linux/macOS/Windows targets); see [Go cross-platform rewrite](#go-cross-platform-rewrite).
+A small, portable VNC viewer and on-demand server.
+
+**Current status (2026-12-21):**
+
+- **Shipping for OpenRMM Windows:** the legacy C# / .NET Framework 4.8 implementation (**1.3.8**) remains the
+  source of the production `GoVNC.exe` viewer and `GoVNCServer.exe` headless server.
+- **Go 2.0 cross-platform rewrite:** Milestone 1 is implemented in this repository
+  (`cmd/govnc`, `cmd/govnc-server`, Windows/Linux/macOS targets). CI passes on Ubuntu, Windows, macOS and
+  Linux arm64, and a Release workflow dry run built and packaged every artifact successfully.
+- **Promotion gate:** keep OpenRMM production on legacy 1.3.8 until the macOS Screen Recording/Accessibility
+  flow and Windows agent UAC/Winlogon/SAS behavior are verified manually. See
+  [Go cross-platform rewrite](#go-cross-platform-rewrite), [validation status](#ci-release-artifacts-and-validation-status),
+  and [ROADMAP.md](ROADMAP.md).
 
 It connects to classic VNC servers such as **TightVNC, TigerVNC and UltraVNC**, with **ZRLE** compression and
 **VeNCrypt/TLS** encryption when the server offers them.
@@ -72,6 +81,97 @@ helper for macOS capture/input, future PipeWire support for Wayland).
   - `internal/rfb/legacy_compat_test.go` runs the Go RFB client against the legacy C# `GoVncMockServer.exe` for None, VNC auth, VeNCrypt X509Vnc/X509Plain/X509None and certificate rejection when the legacy test binary is present
   - setting `GOVNC_LEGACY_VIEWER` runs the legacy C# `GoVNC.exe` viewer against the Go server over TLS with pinned fingerprint
 
+### Go 2.0 viewer usage
+
+```bash
+# Build/run the viewer directly
+go run ./cmd/govnc 192.168.1.50:5900
+go run ./cmd/govnc 192.168.1.50 --tls-fingerprint <sha256-hex> -p <password>
+go run ./cmd/govnc --relay 'wss://relay.example/remote/connect#ticket=...&fingerprint=...'
+
+# Register govnc:// for the current user (Windows HKCU, Linux .desktop/xdg-mime, macOS LaunchServices)
+go run ./cmd/govnc --register-protocol
+```
+
+Go viewer options (positional address forms are the same as in [Address forms](#address-forms)):
+
+| Option | Description |
+|---|---|
+| `-p`, `--password <pw>` | VNC or VeNCrypt Plain password (or `GOVNC_PASSWORD`). |
+| `-u`, `--username <user>` | VeNCrypt Plain username (or `GOVNC_USERNAME`). |
+| `--tls-fingerprint <sha256>` | Pin the server's TLS certificate SHA-256 fingerprint. |
+| `--relay <ws|wss-url>` | Connect through the OpenRMM WebSocket relay; ticket/fingerprint may be in the URL fragment. |
+| `--ticket <token>` | Relay ticket when not embedded in the relay URL. |
+| `-f`, `--fullscreen` | Start in full screen. |
+| `-e`, `--exclusive` | Request exclusive desktop access (default is shared). |
+| `--view-only` | Disable local keyboard, mouse and wheel input. |
+| `--clipboard <mode>` | Clipboard sync direction: `both` (default), `send`, `receive`, or `off`. |
+| `--no-reconnect` | Disable automatic reconnect (enabled by default). |
+| `--no-password-prompt` | Fail instead of showing password, credentials or certificate-trust prompts. |
+| `--register-protocol` | Register the `govnc://` URL handler without opening the UI. |
+| `--version` / `--help` | Print version or usage text. |
+
+### Go 2.0 server usage
+
+`govnc-server` is the headless on-demand server launched by the OpenRMM agent. It opens no listening port,
+connects outbound to the relay, writes its per-session TLS fingerprint, and exits on viewer disconnect, SIGINT/
+SIGTERM, or the session lifetime limit.
+
+| Environment variable | Purpose |
+|---|---|
+| `GOVNC_RELAY_URL` | Relay WebSocket URL (`wss://...`); may include `#fingerprint=...`. Required. |
+| `GOVNC_RELAY_AUTH` | Relay ticket sent in the Bearer authorization header. Required. |
+| `GOVNC_SESSION_ID` | OpenRMM remote-session identifier. Required. |
+| `GOVNC_MAX_SECONDS` | Session lifetime limit (default `1800`, valid `1`–`3600`). |
+| `GOVNC_LOG` | Session log path (default `<temp>/OpenRMM-goVNC.log`). |
+| `GOVNC_TLS_FINGERPRINT_FILE` | Path to atomically write the ephemeral TLS certificate SHA-256 fingerprint. |
+| `GOVNC_SAS_EVENT` | Windows named event signaled for Ctrl+Alt+Del (default `Global\OpenRMM-GoVNC-SAS`). |
+| `GOVNC_DARWIN_HELPER` | macOS optional override path to `govnc-helper` (normally found in `OpenRMMRemote.app`). |
+
+The server runs a capture preflight before connecting to the relay, so unsupported desktops (Linux Wayland,
+missing X11 `DISPLAY`, or missing macOS Screen Recording/Accessibility permissions) fail with a concrete
+`fatal:` reason for agent diagnostics.
+
+### Platform support matrix (Go 2.0)
+
+| Platform | Viewer | Server | Notes |
+|---|---|---|---|
+| Windows 10/11 x64 | Yes (Gio) | Yes (pure Go) | GDI capture, `SendInput`, Unicode clipboard, color/monochrome cursor capture, active/secure desktop tracking, SAS event bridge. Requires an interactive desktop. |
+| Linux X11 amd64 + arm64 | Yes (Gio, native package) | Yes (`xgb` + XTEST) | Capture/input/clipboard via `xclip` or `xsel`; Wayland and missing `DISPLAY` are refused with a clear error. |
+| macOS 14+ universal | Yes (`GoVNC.app`, Intel + Apple Silicon) | Yes (`OpenRMMRemote.app` + Swift helper) | ScreenCaptureKit capture, CGEvent input, NSPasteboard clipboard; requires manual Screen Recording and Accessibility grants; captures the main display. |
+| Relay / OpenRMM integration | Relay client implemented and tested in protocol harnesses | Agent/service launch on Linux/macOS not wired yet (Milestone 2) | Legacy Windows 1.3.8 remains the production agent path until promotion. |
+
+### Go 2.0 security notes
+
+- Every session server generates a fresh RSA-2048 self-signed certificate, requires RFB 3.8 + VeNCrypt 0.2 with
+  TLS 1.2+, and writes its SHA-256 fingerprint to `GOVNC_TLS_FINGERPRINT_FILE` and the session log. Viewers pin
+  that fingerprint (`--tls-fingerprint` or relay URL fragment) or show an explicit trust prompt.
+- Classic VNC Authentication (DES) and unencrypted classic RFB remain supported for compatibility; use VeNCrypt
+  or a tunnel for untrusted networks. Certificate trust and prompted credentials live only in memory for the
+  current viewer process.
+- The macOS helper runs as a child process over stdin/stdout, opens no listening port, and injects input only
+  through CGEvent/NSPasteboard. Linux and Windows servers likewise connect outbound to the relay only.
+- Windows clipboard sync is paused on non-`Default` desktops; Linux and macOS clipboard sync is plain text only.
+- Release artifacts are not code-signed yet (see Known limitations), so verify `SHA256SUMS` and the signed
+  OpenRMM manifest before deployment.
+
+### Known limitations (Go 2.0)
+
+- Artifacts are unsigned: Authenticode (Windows) and Developer ID/notarization (macOS) are not wired yet.
+- macOS runtime capture/input/clipboard and TCC permission behavior have not been exercised on real hardware or a
+  macOS VM yet; CI only compiles and packages the helper/bundles. Changing bundle signing/identity may require
+  re-granting TCC permissions.
+- Windows UAC/lock-screen/SAS behavior and secure-desktop clipboard pause are implemented but still need an
+  end-to-end check through the real OpenRMM agent.
+- Linux server support is X11-only. PipeWire/Wayland capture and portal integration are future work.
+- Cursor-shape pseudo-encoding is currently implemented by the Windows server backend only; Linux and macOS
+  servers do not send remote cursor shapes (macOS includes the cursor in captured frames).
+- The Go viewer does not yet implement all legacy 1.3.8 extras: native-resolution screenshot saving, the Send
+  keys menu, auto-hiding full-screen toolbar, fps/throughput telemetry, persisted settings, or OS keyboard-layout
+  mapping (it maps Gio key names to X11 keysyms).
+- Multi-monitor capture selection, endpoint consent, audio and file transfer are out of scope for Milestone 1.
+- OpenRMM production remains on GoVNC 1.3.8 until the promotion gate above is cleared.
+
 ### Build and test
 
 ```bash
@@ -107,24 +207,43 @@ does not expose a network listener.
 
 ### CI, release artifacts, and validation status
 
-GitHub Actions (`.github/workflows/ci.yml`) runs Go vet/test/build on Ubuntu, Windows and macOS, a native
-`ubuntu-24.04-arm` job for the arm64 viewer/server, the legacy C# non-UI suite, and compiles the universal Swift
-helper on macOS. Tagged releases (`.github/workflows/release.yml`) publish:
+GitHub Actions (`.github/workflows/ci.yml`) runs Go vet/test/build on Ubuntu, Windows (`windows-latest`) and
+macOS (`macos-15`, pinned because `macos-latest` currently maps to capacity-constrained macOS 26 arm64), a native
+`ubuntu-24.04-arm` job for arm64 viewer/server, the legacy C# non-UI suite, and on macOS compiles the universal
+Swift helper and verifies universal `lipo` builds of both Go binaries. Tagged releases
+(`.github/workflows/release.yml`) publish:
 
 - Windows: `GoVNC.exe`, `GoVNCServer.exe`, `GoVNC-<version>-x64.msi`
 - Linux amd64/arm64: native Gio viewer binary, headless server binary, `.deb` and `.rpm`
-- macOS universal: GoVNC viewer `.app` zip/pkg, `OpenRMMRemote.app` server/helper zip/pkg, and universal binaries
+- macOS universal: `GoVNC-<version>-universal.zip`/`.pkg`, `OpenRMMRemote-<version>-universal.zip`/`.pkg`
+  (server + helper bundle), and universal binaries
 - `govnc-release-manifest.json` and `SHA256SUMS`
 
 Authenticode signing and Apple Developer ID signing/notarization are not wired yet; certificate signing steps can
 be added once those secrets are available.
 
-**Verification limitations:** the Swift helper is compiled in macOS CI but ScreenCaptureKit/CGEvent/NSPasteboard and
-the TCC permission flow still require a manual check on a real Mac or macOS VM; UAC/lock-screen/SAS behavior of the
-Go Windows server should be checked against the existing Windows agent before promoting GoVNC 2.0. Linux remote
-desktop is X11-only (Wayland returns a clear error) and macOS captures the main display.
+**Verification evidence (2026-12-21):**
 
-## Quick start
+- Local Windows: `go test ./...`, `go vet ./...`, live Windows desktop smoke
+  (`GOVNC_WINDOWS_DESKTOP_TEST=1`: capture 1536x960, clipboard round-trip), Go-client compatibility tests against
+  the legacy C# `GoVncMockServer.exe` for None/VNC/VeNCrypt X509Vnc/X509Plain/X509None and certificate rejection,
+  and legacy C# `GoVNC.exe` connecting to the Go server via pinned TLS.
+- Local WSL Ubuntu: `go vet ./...`, `go test ./...`, native Linux viewer and server builds, and the Xvfb
+  integration test repeated 20 times without failure.
+- CI run on `0775804`: Ubuntu, Windows, macOS, Linux arm64 and legacy Windows all passed, including the macOS
+  helper/universal build step.
+- Release workflow dry run (`workflow_dispatch`, run `50909938091` on `main`): Windows EXE/MSI, Linux amd64 and
+  arm64 binaries/packages, macOS universal viewer and `OpenRMMRemote.app` zips/pkgs, and the release
+  manifest/checksums all built successfully. No tag or GitHub Release was published.
+
+**Verification limitations:** the Swift helper is compiled and packaged in macOS CI but ScreenCaptureKit/CGEvent/
+NSPasteboard and the TCC permission flow still require a manual check on a real Mac or macOS VM; UAC/lock-screen/
+SAS behavior of the Go Windows server should be checked against the existing Windows agent before promoting GoVNC
+2.0. Linux remote desktop is X11-only (Wayland returns a clear error) and macOS captures the main display.
+
+See [ROADMAP.md](ROADMAP.md) for the remaining manual exit checks and the follow-on Milestone 2–5 plan.
+
+## Legacy Windows 1.3.8 quick start
 
 1. Copy `dist\GoVNC.exe` to the machine and run it.
 2. Enter the VNC server's **host / IP** and **port** (default `5900`).
@@ -181,7 +300,9 @@ were supplied.
 
 The host box also accepts `host:port`; the **Port** box is used when no port is embedded in the host text.
 
-### Options
+### Legacy Windows options
+
+The Go 2.0 viewer accepts the same `host[:port]`, display, IPv6 and `vnc://` address forms as the legacy viewer.
 
 | Option | Description |
 |---|---|
@@ -197,7 +318,7 @@ The host box also accepts `host:port`; the **Port** box is used when no port is 
 | `--version` | Print `GoVNC 1.1.0.0` to a redirected/attached console, or show it in a small dialog when launched from Explorer. |
 | `-h`, `--help` | Show usage (printed to the parent console when available, otherwise a dialog). |
 
-## What is supported
+## Legacy Windows 1.3.8 feature reference
 
 **Protocol and authentication**
 
@@ -310,7 +431,7 @@ The toolbar's **Tools ▾** button replaces the old Send keys button and opens a
 preferences, screenshot directory overrides, trusted certificates and credentials are **in memory only** for the
 current process. Saved connections/profiles are intentionally deferred to a separate design.
 
-## Not supported (by design, to keep it small)
+## Legacy Windows not supported (by design)
 
 - Encodings **Tight (7), TRLE (15), Zlib (6) and JPEG** - servers fall back to ZRLE/Hextile/Raw because only the
   encodings above are advertised. ZRLE covers the bandwidth-saving role for the target servers; Tight would add
@@ -329,7 +450,7 @@ current process. Saved connections/profiles are intentionally deferred to a sepa
   credentials are kept in memory only for the current GoVNC process. Saved connections/profiles are deferred to a
   separate design.
 
-## Security notes
+## Legacy Windows security notes
 
 Classic VNC Authentication is weak (single DES, password effectively 8 bytes) and classic RFB traffic
 **including keystrokes and clipboard text is not encrypted**. Over an untrusted network use a server that offers
@@ -352,7 +473,7 @@ directly to the internet.
   (and `GOVNC_USERNAME`). The password box, CLI values and environment variables live only in memory; GoVNC writes
   no credentials or settings to disk.
 
-## Build
+## Legacy Windows build
 
 Requirements: Windows 10/11 and the C# compiler that ships with .NET Framework 4.x
 (`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`). PowerShell 7 can run the scripts, but the `-Tests`
@@ -387,7 +508,7 @@ The icon is embedded from `assets\govnc.ico`; regenerate it with `tools\make-ico
 `tools\capture-window.ps1` is a test helper that captures a window with `PrintWindow` (so overlapped windows do
 not interfere with screenshots in `artifacts\`).
 
-## Verification
+## Legacy Windows verification
 
 Last full run on Windows 11 (build 26300), non-elevated standard user:
 
@@ -476,11 +597,29 @@ govnc/
   CHANGELOG.md              release history
   LICENSE                   MIT License
   README.md                 this documentation
-  dist\GoVNC.exe            portable single-file viewer
-  app.manifest              asInvoker, no uiAccess, DPI-aware, common controls v6
+  ROADMAP.md                Milestone 1 exit checks and Milestone 2-5 next steps
+  go.mod / go.sum           Go 2.0 module
+  cmd\govnc\                Go 2.0 Gio viewer + govnc:// protocol handler CLI
+  cmd\govnc-server\         Go 2.0 headless relay server (agent env contract, TLS fingerprint)
+  internal\viewer\          Gio UI, prompts, reconnect, clipboard sync, cursor rendering
+  internal\platform\        Windows GDI/SendInput, Linux X11 (xgb/XTEST), macOS helper launcher
+  internal\rfb\             RFB 3.3/3.7/3.8 client/server, VeNCrypt/TLS, ZRLE, cursor/clipboard/input
+  internal\zrle\            incremental DEFLATE/zlib + ZRLE encoder/decoder
+  internal\relayws\         OpenRMM relay WebSocket binary stream
+  internal\relayuri\        govnc:// URI / relay fragment parsing
+  internal\session\         GOVNC_* agent environment contract
+  internal\endpoint\        host/port/display/IPv6 parsing
+  internal\protocol\        per-user govnc:// handler registration
+  internal\buildinfo\       version variable for release ldflags
+  native\darwin\main.swift  ScreenCaptureKit/CGEvent/NSPasteboard helper
+  packaging\                Windows WiX, Linux nfpm config, macOS Info.plists
+  scripts\                  build-linux-packages.sh, release-manifest.mjs
+  .github\workflows\        ci.yml and release.yml
+  dist\GoVNC.exe            legacy portable single-file viewer
+  app.manifest              legacy asInvoker manifest
   assets\govnc.ico          embedded application icon
-  build.ps1 / test.ps1      build and test entry points
-  src\
+  build.ps1 / test.ps1      legacy C# build and test entry points
+  src\                      legacy C# viewer source
     Program.cs              entry point, --version/--help console output, exception guard
     CliOptions.cs           command-line parsing: credentials, TLS pin, view-only, clipboard, reconnect, version
     EndpointParser.cs       host[:port], host:display, host::port, [IPv6]:port
@@ -515,7 +654,7 @@ govnc/
   artifacts\                UI test screenshots (logs are git-ignored)
 ```
 
-## How it works (short version)
+## How it works (legacy C#)
 
 - The win32 manifest requests `asInvoker`, so Windows never shows a UAC prompt. The EXE is AnyCPU (64-bit on
   64-bit Windows) and links only to framework assemblies (`System`, `System.Drawing`, `System.Windows.Forms`).
