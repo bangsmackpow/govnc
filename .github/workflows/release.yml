@@ -60,7 +60,7 @@ jobs:
       - name: Install Linux GUI and ARM64 cross-build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc gcc-aarch64-linux-gnu libc6-dev-arm64-cross libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libegl1-mesa-dev libgles2-mesa-dev
+          sudo apt-get install -y pkg-config gcc libvulkan-dev libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libegl1-mesa-dev libgles2-mesa-dev
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -78,7 +78,7 @@ jobs:
           mkdir -p dist/linux
           CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-linux-amd64" ./cmd/govnc
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-server-linux-amd64" ./cmd/govnc-server
-          CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-linux-arm64" ./cmd/govnc
+          # Gio needs cgo on Linux; arm64 viewer packaging is gated on an arm64 build runner.
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "dist/linux/govnc-server-linux-arm64" ./cmd/govnc-server
       - name: Install nFPM
         run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest

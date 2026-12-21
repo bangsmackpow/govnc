@@ -5,7 +5,7 @@ version="${1:?usage: build-linux-packages.sh <version>}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-for arch in amd64 arm64; do
+for arch in amd64; do
   cfg="dist/linux/nfpm-${arch}.yaml"
   cat > "$cfg" <<EOF
 name: govnc
