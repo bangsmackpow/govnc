@@ -47,6 +47,7 @@ type serverState struct {
 	utf8AckSent      bool
 	request          clientRequest
 	requestSignal    chan struct{}
+	sentFrame        bool
 	done             chan struct{}
 	doneOnce         sync.Once
 }
@@ -341,9 +342,10 @@ func runServerReader(
 			}
 			state.mu.Lock()
 			state.request.seq++
-			if body[0] == 0 {
-				state.request.full = true
-			}
+			// RFB 3.8: the incremental flag is authoritative for every request.
+			// If an incremental request replaces a pending full request, the
+			// stale full flag must not keep forcing full-frame updates forever.
+			state.request.full = body[0] == 0
 			state.request.x = int(body[1])<<8 | int(body[2])
 			state.request.y = int(body[3])<<8 | int(body[4])
 			state.request.w = int(body[5])<<8 | int(body[6])
@@ -413,6 +415,7 @@ func processFramebufferRequest(
 ) error {
 	state.mu.Lock()
 	request := state.request
+	sentFrame := state.sentFrame
 	state.mu.Unlock()
 	if request.seq == 0 {
 		return nil
@@ -425,7 +428,10 @@ func processFramebufferRequest(
 		return nil
 	}
 	var rects []image.Rectangle
-	if request.full {
+	if request.full || !sentFrame {
+		// The first pixel update must always be a full frame, even if an
+		// incremental request superseded the initial full request while a
+		// cursor/UTF-8 pseudo-update was being acknowledged.
 		rects = []image.Rectangle{image.Rect(0, 0, width, height)}
 	} else {
 		rects = changedTiles(lastFrame, current, image.Rect(request.x, request.y, request.x+request.w, request.y+request.h))
@@ -445,6 +451,9 @@ func processFramebufferRequest(
 	if err := writeFramebufferUpdate(state, writeLocked, current, rects, encoder); err != nil {
 		return err
 	}
+	state.mu.Lock()
+	state.sentFrame = true
+	state.mu.Unlock()
 	copy(lastFrame.Pix, current.Pix)
 	clearRequestIfSequence(state, request.seq)
 	return nil

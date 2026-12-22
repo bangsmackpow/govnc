@@ -9,6 +9,12 @@ All notable changes to GoVNC are documented here.
 - Release workflow dry runs accept a version input and upload a flat `govnc-release-<version>` download bundle (manifest, `SHA256SUMS`, and all platform artifacts) without publishing a GitHub Release; `SHA256SUMS` now uses flat release asset filenames.
 - Windows backend opts into per-monitor DPI awareness before screen metrics, GDI capture, and `SendInput` so scaled displays use physical-pixel capture/input coordinates; verified through the full OpenRMM Windows E2E remote-session path.
 - Go 2.0 protocol core: `internal/zrle` (incremental DEFLATE + ZRLE tiles), `internal/relayws` (OpenRMM relay WebSocket stream), and `internal/rfb` (RFB client/server, VeNCrypt/TLS pinning, VNC auth, cursor/clipboard/input, Raw/CopyRect/RRE/Hextile/ZRLE).
+
+### Fixed
+
+- RFB server now treats the incremental flag as authoritative on every `FramebufferUpdateRequest` and always sends the initial full frame even if an incremental request supersedes it while pseudo-updates (cursor/UTF-8 ack) are being delivered. Previously a pending full flag could cause a full-frame update storm and report stale pixels; added a regression test plus 500-run stress verification.
+- Windows backend pins the goroutine to its OS thread around desktop selection/capture/input so `SetThreadDesktop` follows UAC/Winlogon desktops reliably, and serializes clipboard access between polling and remote writes.
+- macOS helper posts pointer move/drag after button transitions (fixing stray drags and click positioning), fixes the US-layout `&` key mapping, and strips transient wheel bits consistently; Linux clipboard commands now time out after 3 seconds instead of blocking a session.
 - In-process TLS integration tests covering client/server handshake, ZRLE framebuffer updates, cursor, incremental damage, input events, clipboard, and fingerprint mismatch handling.
 - Gio viewer (`internal/viewer`, `cmd/govnc`) wired to the Go RFB client and relay transport, with protocol registration on Windows/Linux/macOS.
 - Headless server command wired to the relay, TLS fingerprint file, clipboard polling, session lifetime, and platform backend; pure-Go Windows GDI/SendInput/clipboard backend and Linux X11 backend (`xgb` + XTEST) implemented. Linux remote support targets X11 only and rejects Wayland/no-DISPLAY.
@@ -32,9 +38,9 @@ All notable changes to GoVNC are documented here.
 
 - macOS ScreenCaptureKit/CGEvent/NSPasteboard runtime behavior and TCC permission grants still require manual validation on real hardware; macOS captures the main display only.
 - Windows secure-desktop/UAC/lock-screen/SAS parity still requires agent-driven validation against the real OpenRMM agent.
-- Linux remote desktop is X11-only; Wayland is refused with an error. Linux and macOS server backends do not send cursor-shape pseudo-encodings (Windows does).
-- Artifacts are unsigned (Authenticode/Developer ID/notarization pending). Go 2.0 viewer lacks some legacy extras (screenshot saving, Send keys menu, full-screen auto-hide toolbar, fps/byte telemetry, persisted settings).
-- Legacy C# 1.3.8 remains the OpenRMM production pin until the manual exit checks and promotion steps in `ROADMAP.md` complete.
+- Linux remote desktop is X11-only; Wayland is refused with an error. Linux X11 sends cursor shapes via XFIXES (falling back to frame-embedded cursor); macOS captures the cursor embedded in the frame.
+- Artifacts are unsigned (Authenticode/Developer ID/notarization pending). The Gio viewer parity items (screenshots, Send keys menu, full-screen auto-hide toolbar, fps/byte telemetry, persisted settings) are implemented; non-US keyboard layouts still need real-host validation.
+- Unsigned GoVNC 2.0.0-dev is promoted in OpenRMM production; the legacy C# 1.3.8 pin remains the rollback snapshot until signed releases replace it and the manual macOS TCC / Windows UAC-lock-screen-SAS checks complete.
 
 ## [1.3.8] - 2026-12-21
 

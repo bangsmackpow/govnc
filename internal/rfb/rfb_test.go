@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/bangsmackpow/govnc/internal/zrle"
 )
 
 func TestVNCAuthKnownVector(t *testing.T) {
@@ -304,6 +306,56 @@ func makeCursor() *image.RGBA {
 	img.SetRGBA(0, 0, color.RGBA{R: 255, A: 255})
 	img.SetRGBA(1, 0, color.RGBA{G: 255, A: 255})
 	return img
+}
+
+func TestProcessFramebufferRequestSendsInitialFullFrameForPendingIncrementalRequest(t *testing.T) {
+	width, height := 80, 70
+	frame := makeFrame(width, height, 0)
+	state := newServerState()
+	// Simulate a cursor/UTF-8 pseudo-update causing the client to request an
+	// incremental update before the initial full frame was delivered. The
+	// incremental request must not suppress the first pixel frame, and once
+	// the full frame is sent a later incremental request must only send the
+	// changed tile.
+	state.request = clientRequest{seq: 1, full: false, x: 0, y: 0, w: width, h: height}
+	lastFrame := image.NewRGBA(image.Rect(0, 0, width, height))
+	copy(lastFrame.Pix, frame.Pix)
+	var encoder *zrle.Encoder
+	var writes [][]byte
+	write := func(payload []byte) error {
+		writes = append(writes, append([]byte(nil), payload...))
+		return nil
+	}
+	opts := ServerOptions{Capture: func() (*image.RGBA, error) { return frame, nil }}
+
+	if err := processFramebufferRequest(state, opts, write, lastFrame, width, height, &encoder); err != nil {
+		t.Fatalf("first processFramebufferRequest: %v", err)
+	}
+	if len(writes) != 1 {
+		t.Fatalf("first frame writes = %d, want 1", len(writes))
+	}
+	rectWidth := int(writes[0][8])<<8 | int(writes[0][9])
+	rectHeight := int(writes[0][10])<<8 | int(writes[0][11])
+	if rectWidth != width || rectHeight != height {
+		t.Fatalf("initial update rect = %dx%d, want %dx%d", rectWidth, rectHeight, width, height)
+	}
+	if !state.sentFrame {
+		t.Fatal("sentFrame should be true after the initial update")
+	}
+
+	frame.SetRGBA(70, 40, color.RGBA{R: 1, G: 2, B: 3, A: 255})
+	state.request = clientRequest{seq: 2, full: false, x: 0, y: 0, w: width, h: height}
+	if err := processFramebufferRequest(state, opts, write, lastFrame, width, height, &encoder); err != nil {
+		t.Fatalf("incremental processFramebufferRequest: %v", err)
+	}
+	if len(writes) != 2 {
+		t.Fatalf("incremental writes = %d, want 2", len(writes))
+	}
+	rectWidth = int(writes[1][8])<<8 | int(writes[1][9])
+	rectHeight = int(writes[1][10])<<8 | int(writes[1][11])
+	if rectWidth != 16 || rectHeight != 64 {
+		t.Fatalf("incremental update rect = %dx%d, want 16x64", rectWidth, rectHeight)
+	}
 }
 
 func waitForMessage(t *testing.T, events <-chan ServerMessage, timeout time.Duration, match func(ServerMessage) bool) {
