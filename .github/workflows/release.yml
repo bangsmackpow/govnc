@@ -276,7 +276,7 @@ jobs:
           rm -rf bundle
           mkdir -p bundle
           cp dist/govnc-release-manifest.json dist/SHA256SUMS bundle/
-          cp dist/windows/* dist/linux/* dist/darwin/* bundle/
+          find dist/windows dist/linux dist/darwin -maxdepth 1 -type f -exec cp {} bundle/ \;
           ls -l bundle
       - uses: actions/upload-artifact@v4
         with:
