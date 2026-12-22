@@ -43,6 +43,20 @@ func reconnectDelay(attempt int) time.Duration {
 	}
 }
 
+// toolbarChromeVisible decides whether the controls/status chrome is shown.
+// In full-screen auto-hide mode it appears while the pointer is near the top
+// edge or during the short reveal window, and otherwise gives the desktop the
+// entire window.
+func toolbarChromeVisible(fullScreen, autoHide, pointerInside bool, pointerY float32, now, shownUntil time.Time) bool {
+	if !fullScreen || !autoHide {
+		return true
+	}
+	if pointerInside && pointerY <= 24 {
+		return true
+	}
+	return now.Before(shownUntil)
+}
+
 func isRetryableConnectError(err error) bool {
 	if err == nil {
 		return false

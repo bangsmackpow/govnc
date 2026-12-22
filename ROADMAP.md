@@ -130,7 +130,9 @@ monitoring.
 
 Status: optional signing/notarization hooks are implemented in the release workflow (`scripts/sign-windows.ps1`,
 `sign-darwin.sh`, `sign-linux.sh`); configured certificate secrets and signed-artifact validation are still
-required before a signed release.
+required before a signed release. Viewer parity work in progress: Linux XFixes cursor pseudo-encoding, native PNG
+screenshots, Send keys shortcuts, full-screen auto-hide toolbar, fps/byte telemetry, and persisted preferences are
+implemented; real-host non-US keyboard-layout validation remains.
 
 1. **Signing/notarization:** Authenticode for Windows EXE/MSI, Apple Developer ID + notarization for `GoVNC.app`
    and `OpenRMMRemote.app`/pkg (coordinating TCC identity stability), and Linux package/repository signing.

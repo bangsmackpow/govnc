@@ -165,6 +165,10 @@ func TestClientServerVeNCryptZRLEInputClipboardAndCursor(t *testing.T) {
 	if got := client.Framebuffer(); !imagesEqual(got, frame) {
 		t.Fatal("decoded framebuffer differed from captured frame")
 	}
+	stats := client.Stats()
+	if stats.BytesIn <= 0 || stats.BytesOut <= 0 || stats.Frames == 0 || stats.Width != frame.Bounds().Dx() {
+		t.Fatalf("unexpected client stats: %+v", stats)
+	}
 
 	if err := client.SendKeyEvent(0x41, true); err != nil {
 		t.Fatalf("SendKeyEvent: %v", err)

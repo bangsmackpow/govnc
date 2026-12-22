@@ -5,6 +5,8 @@ package platform
 import (
 	"bufio"
 	"bytes"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/xfixes"
 	"github.com/jezek/xgb/xproto"
 )
 
@@ -22,6 +25,16 @@ func startXvfb(t *testing.T) string {
 	if err != nil {
 		t.Skip("Xvfb not installed; skipping X11 integration test")
 	}
+	// In WSL with WSLg active, /tmp/.X11-unix is a read-only bind mount, so Xvfb
+	// cannot create a Unix socket there. Use an explicit localhost TCP display
+	// in that environment; CI and normal Linux hosts use the Unix socket path.
+	if probe, probeErr := os.CreateTemp("/tmp/.X11-unix", ".openrmm-x11-probe-"); probeErr != nil {
+		return startXvfbTCP(t, bin)
+	} else {
+		_ = probe.Close()
+		_ = os.Remove(probe.Name())
+	}
+
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("create Xvfb display pipe: %v", err)
@@ -99,6 +112,66 @@ func startXvfb(t *testing.T) string {
 	return ""
 }
 
+func startXvfbTCP(t *testing.T, bin string) string {
+	t.Helper()
+	number := 100 + os.Getpid()%500
+	for attempts := 0; attempts < 100; attempts++ {
+		if _, err := os.Stat(fmt.Sprintf("/tmp/.X%d-lock", number)); os.IsNotExist(err) {
+			conn, dialErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", 6000+number), 50*time.Millisecond)
+			if dialErr != nil {
+				break
+			}
+			_ = conn.Close()
+		}
+		number++
+	}
+	display := fmt.Sprintf("127.0.0.1:%d", number)
+	cmd := exec.Command(bin, fmt.Sprintf(":%d", number), "-screen", "0", "1024x768x24", "-nolisten", "local", "-listen", "tcp", "-ac", "-noreset")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start Xvfb on %s: %v", display, err)
+	}
+	waitDone := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(waitDone)
+	}()
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-waitDone:
+		case <-time.After(2 * time.Second):
+			_ = cmd.Process.Kill()
+			<-waitDone
+		}
+	}
+	t.Cleanup(stop)
+	t.Setenv("DISPLAY", display)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err := xgb.NewConn()
+		if err == nil {
+			conn.Close()
+			return display
+		}
+		select {
+		case <-waitDone:
+			t.Fatalf("Xvfb exited before serving %s: %s", display, strings.TrimSpace(stderr.String()))
+		default:
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	stop()
+	t.Fatalf("Xvfb on display %s did not become connectable: %s", display, strings.TrimSpace(stderr.String()))
+	return ""
+}
+
 func TestOpenRejectsWaylandAndMissingDisplay(t *testing.T) {
 	t.Setenv("XDG_SESSION_TYPE", "wayland")
 	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
@@ -115,6 +188,33 @@ func TestOpenRejectsWaylandAndMissingDisplay(t *testing.T) {
 	}
 }
 
+func TestXFixesCursorConversion(t *testing.T) {
+	// Opaque red pixel, 50% alpha green pixel (premultiplied A=0x80,G=0x40),
+	// and a transparent pixel.
+	pixels := []uint32{
+		0xFFFF0000,
+		0x80004000,
+		0x00000000,
+		0xFF0000FF,
+	}
+	cursor := xfixesCursorImage(2, 3, 2, 2, pixels)
+	if cursor == nil || cursor.Width != 2 || cursor.Height != 2 || cursor.HotspotX != 2 || cursor.HotspotY != 3 {
+		t.Fatalf("unexpected cursor: %+v", cursor)
+	}
+	if got := cursor.Image.RGBAAt(0, 0); got.R != 255 || got.G != 0 || got.A != 255 {
+		t.Fatalf("opaque red pixel = %+v", got)
+	}
+	if got := cursor.Image.RGBAAt(1, 0); got.G != 127 || got.A != 128 {
+		t.Fatalf("semi-transparent green pixel = %+v", got)
+	}
+	if got := cursor.Image.RGBAAt(0, 1); got.A != 0 {
+		t.Fatalf("transparent pixel should have zero alpha, got %+v", got)
+	}
+	if cursor := xfixesCursorImage(0, 0, 0, 1, pixels); cursor != nil {
+		t.Fatal("zero-width cursor should be rejected")
+	}
+}
+
 func TestX11BackendCaptureAndInput(t *testing.T) {
 	display := startXvfb(t)
 	t.Setenv("DISPLAY", display)
@@ -128,6 +228,18 @@ func TestX11BackendCaptureAndInput(t *testing.T) {
 	b, ok := backend.(*linuxBackend)
 	if !ok {
 		t.Fatalf("unexpected backend type %T", backend)
+	}
+
+	cursor := backend.Cursor()
+	if b.xfixesEnabled && cursor == nil {
+		reply, replyErr := xfixes.GetCursorImage(b.conn).Reply()
+		t.Fatalf("XFixes is available but Cursor returned nil; reply=%+v err=%v", reply, replyErr)
+	}
+	if cursor != nil {
+		if cursor.Width <= 0 || cursor.Height <= 0 || cursor.Image == nil ||
+			cursor.Image.Bounds().Dx() != cursor.Width || cursor.Image.Bounds().Dy() != cursor.Height {
+			t.Fatalf("invalid X11 cursor shape: %+v", cursor)
+		}
 	}
 
 	frame, err := backend.Capture()

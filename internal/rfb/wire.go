@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 )
 
 const (
@@ -40,7 +41,7 @@ const (
 
 type wireReader struct {
 	r         *bufio.Reader
-	bytesRead int64
+	bytesRead atomic.Int64
 }
 
 func newWireReader(r io.Reader) *wireReader {
@@ -52,7 +53,7 @@ func (w *wireReader) readU8() (byte, error) {
 	if err != nil {
 		return 0, fmt.Errorf("read RFB byte: %w", err)
 	}
-	w.bytesRead++
+	w.bytesRead.Add(1)
 	return value, nil
 }
 
@@ -86,7 +87,7 @@ func (w *wireReader) readFull(p []byte) error {
 		return nil
 	}
 	n, err := io.ReadFull(w.r, p)
-	w.bytesRead += int64(n)
+	w.bytesRead.Add(int64(n))
 	if err != nil {
 		return fmt.Errorf("read RFB payload: %w", err)
 	}
@@ -123,7 +124,7 @@ func (w *wireReader) skip(count int) error {
 		return nil
 	}
 	skipped, err := io.CopyN(io.Discard, w.r, int64(count))
-	w.bytesRead += skipped
+	w.bytesRead.Add(skipped)
 	if err != nil {
 		return fmt.Errorf("skip RFB payload: %w", err)
 	}

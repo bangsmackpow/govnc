@@ -139,7 +139,7 @@ missing X11 `DISPLAY`, or missing macOS Screen Recording/Accessibility permissio
 | Windows 10/11 x64 | Yes (Gio) | Yes (pure Go) | GDI capture, `SendInput`, Unicode clipboard, color/monochrome cursor capture, active/secure desktop tracking, SAS event bridge. Requires an interactive desktop. |
 | Linux X11 amd64 + arm64 | Yes (Gio, native package) | Yes (`xgb` + XTEST) | Capture/input/clipboard via `xclip` or `xsel`; Wayland and missing `DISPLAY` are refused with a clear error. |
 | macOS 14+ universal | Yes (`GoVNC.app`, Intel + Apple Silicon) | Yes (`OpenRMMRemote.app` + Swift helper) | ScreenCaptureKit capture, CGEvent input, NSPasteboard clipboard; requires manual Screen Recording and Accessibility grants; captures the main display. |
-| Relay / OpenRMM integration | Relay client implemented and tested in protocol harnesses | Agent/service launch on Linux/macOS not wired yet (Milestone 2) | Legacy Windows 1.3.8 remains the production agent path until promotion. |
+| Relay / OpenRMM integration | Relay client implemented and tested in protocol harnesses | Agent 0.18.0 launches Linux X11 / macOS services; production remains pinned to 1.3.8 until promotion | Linux/macOS launch wiring is implemented in OpenRMM; signed release promotion and real-host validation remain. |
 
 ### Go 2.0 security notes
 
@@ -164,11 +164,17 @@ missing X11 `DISPLAY`, or missing macOS Screen Recording/Accessibility permissio
 - Windows UAC/lock-screen/SAS behavior and secure-desktop clipboard pause are implemented but still need an
   end-to-end check through the real OpenRMM agent.
 - Linux server support is X11-only. PipeWire/Wayland capture and portal integration are future work.
-- Cursor-shape pseudo-encoding is currently implemented by the Windows server backend only; Linux and macOS
-  servers do not send remote cursor shapes (macOS includes the cursor in captured frames).
-- The Go viewer does not yet implement all legacy 1.3.8 extras: native-resolution screenshot saving, the Send
-  keys menu, auto-hiding full-screen toolbar, fps/throughput telemetry, persisted settings, or OS keyboard-layout
-  mapping (it maps Gio key names to X11 keysyms).
+- Cursor-shape pseudo-encoding is implemented by the Windows and Linux X11 (XFixes) server backends; macOS keeps
+  the cursor embedded in captured frames. X11 without the XFIXES extension also falls back to frame-embedded
+  cursor pixels.
+- The Go viewer now supports native-resolution PNG screenshot saving (`Screenshot`), a `Send keys` menu
+  (Ctrl+Alt+Del, Alt+Tab, Ctrl+Esc, Alt+F4, Ctrl+Shift+Esc, Super), an auto-hiding full-screen toolbar
+  (`Auto-hide` toggle), fps/in-out throughput telemetry in the status bar, and persisted settings
+  (fit/view-only/clipboard/full-screen/auto-hide in `preferences.json` or `GOVNC_PREFS_FILE`). Screenshots default
+  to `~/Pictures/GoVNC` (override with `GOVNC_SCREENSHOT_DIR`). Non-US keyboard layouts are handled via Gio key names
+  mapped to keysyms plus server-side Unicode/keymap fallback; real-host non-US layout validation is still pending.
+- Session diagnostics log the server PID, session config, TLS fingerprint, relay connection, and final bytes
+  in/out; OpenRMM retains the latest 30 per-session logs under `<state-dir>/remote/logs`.
 - Multi-monitor capture selection, endpoint consent, audio and file transfer are out of scope for Milestone 1.
 - OpenRMM production remains on GoVNC 1.3.8 until the promotion gate above is cleared.
 
@@ -204,6 +210,23 @@ Remote desktop capture/input requires a one-time manual grant on the Mac:
 `OpenRMMRemote.app` bundles the universal `govnc-server` and `govnc-helper` binaries; the helper is also looked up
 via `GOVNC_DARWIN_HELPER` or next to `govnc-server`. The helper captures the main display (macOS 14 or later) and
 does not expose a network listener.
+
+### Troubleshooting
+
+- **Linux server exits with Wayland error:** GoVNC 2.0 Linux capture is X11/Xorg only. Sign in with an X11 session
+  (or an Xorg session on a supported desktop) and retry; Wayland/PipeWire capture is future work.
+- **Linux clipboard error:** install `xclip` or `xsel` on the endpoint. The agent checks for one of them before
+  launching a session and reports an actionable error if both are missing.
+- **No active X11 session / missing DISPLAY:** ensure a user is logged into a local graphical session (not just a
+  TTY or SSH session) and that the agent can find its `DISPLAY`/`XAUTHORITY` through logind, `/proc`, or the X11
+  socket fallback.
+- **macOS permission errors:** grant both Screen Recording and Accessibility to `OpenRMMRemote.app` in System
+  Settings > Privacy & Security, then start a new session. Replacing or re-signing the app bundle may require
+  re-granting permissions. The server log records the specific missing permission.
+- **Viewer screenshot location:** screenshots go to `~/Pictures/GoVNC` unless `GOVNC_SCREENSHOT_DIR` is set.
+  Preferences are stored in the user config directory (`govnc/preferences.json`) unless `GOVNC_PREFS_FILE` is set.
+- **Where logs go:** `GOVNC_LOG` selects the server log path; OpenRMM archives the latest 30 session logs under
+  `<agent-state-dir>/remote/logs`. On Windows the viewer logs to `%TEMP%\OpenRMM-GoVNC.log`.
 
 ### CI, release artifacts, and validation status
 

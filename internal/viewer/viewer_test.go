@@ -2,8 +2,14 @@ package viewer
 
 import (
 	"errors"
+	"fmt"
 	"image"
+	"image/color"
+	"image/png"
 	"io"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +160,8 @@ func TestKeyNameToKeysym(t *testing.T) {
 		{key.NameDeleteForward, 0xFFFF, true},
 		{key.NameF11, 0xFFC8, true},
 		{key.NameCtrl, 0xFFE3, true},
+		{key.NameCommand, 0xFFEB, true},
+		{key.NameBack, 0xFF08, true},
 		{key.Name("a"), 'a', true},
 		{key.Name("NoSuchKeyName"), 0, false},
 	}
@@ -162,6 +170,146 @@ func TestKeyNameToKeysym(t *testing.T) {
 		if got != tc.want || ok != tc.ok {
 			t.Fatalf("keyNameToKeysym(%q) = (0x%X,%v), want (0x%X,%v)", tc.name, got, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+func TestPreferencesRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "govnc", "preferences.json")
+	defaults := loadPreferences(path)
+	if !defaults.FitMode || defaults.ClipboardMode != "both" || !defaults.AutoHideToolbar {
+		t.Fatalf("unexpected defaults: %+v", defaults)
+	}
+	want := preferences{
+		FitMode:         false,
+		ViewOnly:        true,
+		ClipboardMode:   "receive",
+		FullScreen:      true,
+		AutoHideToolbar: false,
+	}
+	if err := savePreferences(path, want); err != nil {
+		t.Fatalf("savePreferences: %v", err)
+	}
+	got := loadPreferences(path)
+	if got != want {
+		t.Fatalf("loaded preferences = %+v, want %+v", got, want)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat preferences: %v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("preferences permissions = %o, want owner-only", info.Mode().Perm())
+	}
+	if err := os.WriteFile(path, []byte("{bad json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadPreferences(path); got != defaultPreferences() {
+		t.Fatalf("corrupt preferences = %+v, want defaults", got)
+	}
+}
+
+func TestScreenshotFilenameAndPNG(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 11, 12, 345000000, time.Local)
+	if got := screenshotFilename("host.example", 5900, "", now); got != "GoVNC_host.example_5900_20261221_101112_345.png" {
+		t.Fatalf("screenshotFilename(host) = %q", got)
+	}
+	wantDesktop := "GoVNC_OpenRMM_Remote__PC_1_20261221_101112_345.png"
+	if got := screenshotFilename("", 0, "OpenRMM Remote (PC/1)", now); got != wantDesktop {
+		t.Fatalf("screenshotFilename(desktop) = %q, want %q", got, wantDesktop)
+	}
+
+	img := image.NewRGBA(image.Rect(0, 0, 3, 2))
+	img.SetRGBA(1, 1, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+	dir := t.TempDir()
+	path, err := writeScreenshotPNG(img, dir, screenshotFilename("host", 5900, "", now))
+	if err != nil {
+		t.Fatalf("writeScreenshotPNG: %v", err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open screenshot: %v", err)
+	}
+	defer file.Close()
+	decoded, err := png.Decode(file)
+	if err != nil {
+		t.Fatalf("decode screenshot: %v", err)
+	}
+	if decoded.Bounds().Dx() != 3 || decoded.Bounds().Dy() != 2 {
+		t.Fatalf("decoded screenshot dimensions = %v", decoded.Bounds())
+	}
+	if _, err := writeScreenshotPNG(nil, dir, "empty.png"); err == nil {
+		t.Fatal("expected nil image to fail")
+	}
+}
+
+func TestSendKeySequenceAndShortcuts(t *testing.T) {
+	var events []string
+	keysyms := []uint32{0xFFE3, 0xFFE9, 0xFFFF}
+	err := sendKeySequence(func(keysym uint32, down bool) error {
+		events = append(events, fmt.Sprintf("%X:%v", keysym, down))
+		return nil
+	}, keysyms)
+	if err != nil {
+		t.Fatalf("sendKeySequence: %v", err)
+	}
+	want := []string{
+		"FFE3:true", "FFE9:true", "FFFF:true",
+		"FFFF:false", "FFE9:false", "FFE3:false",
+	}
+	if strings.Join(events, ",") != strings.Join(want, ",") {
+		t.Fatalf("sendKeySequence events = %v, want %v", events, want)
+	}
+	foundCtrlAltDel := false
+	for _, shortcut := range sendKeyShortcuts {
+		if shortcut.Label == "Ctrl+Alt+Del" && len(shortcut.Keysyms) == 3 {
+			foundCtrlAltDel = true
+		}
+	}
+	if !foundCtrlAltDel {
+		t.Fatal("Ctrl+Alt+Del shortcut missing")
+	}
+}
+
+func TestTelemetryTracker(t *testing.T) {
+	var tracker telemetryTracker
+	t0 := time.Unix(100, 0)
+	if !tracker.update(t0, rfb.Stats{Frames: 5, BytesIn: 1000, BytesOut: 100}) {
+		t.Fatal("first telemetry sample should initialize")
+	}
+	if tracker.update(t0.Add(100*time.Millisecond), rfb.Stats{Frames: 6, BytesIn: 2000, BytesOut: 200}) {
+		t.Fatal("samples closer than 250ms should be ignored")
+	}
+	if !tracker.update(t0.Add(time.Second), rfb.Stats{Frames: 15, BytesIn: 1000 + 20480, BytesOut: 100 + 1024}) {
+		t.Fatal("second telemetry sample should update")
+	}
+	text := tracker.String()
+	if !strings.Contains(text, "10.0 fps") || !strings.Contains(text, "20 KB/s in") || !strings.Contains(text, "1 KB/s out") {
+		t.Fatalf("telemetry text = %q", text)
+	}
+	if got := formatByteRate(2 * 1024 * 1024); got != "2.0 MB" {
+		t.Fatalf("formatByteRate = %q", got)
+	}
+}
+
+func TestToolbarChromeVisible(t *testing.T) {
+	now := time.Unix(1000, 0)
+	if !toolbarChromeVisible(false, true, false, 500, now, time.Time{}) {
+		t.Fatal("windowed mode should always show chrome")
+	}
+	if !toolbarChromeVisible(true, false, false, 500, now, time.Time{}) {
+		t.Fatal("auto-hide off should show chrome")
+	}
+	if toolbarChromeVisible(true, true, false, 500, now, time.Time{}) {
+		t.Fatal("full-screen auto-hide should hide chrome after timeout")
+	}
+	if !toolbarChromeVisible(true, true, true, 10, now, time.Time{}) {
+		t.Fatal("pointer at top edge should reveal chrome")
+	}
+	if !toolbarChromeVisible(true, true, true, 500, now, now.Add(time.Second)) {
+		t.Fatal("active reveal window should show chrome")
+	}
+	if toolbarChromeVisible(true, true, true, 500, now, now.Add(-time.Second)) {
+		t.Fatal("expired reveal window should hide chrome")
 	}
 }
 

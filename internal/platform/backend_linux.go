@@ -14,21 +14,23 @@ import (
 	"sync"
 
 	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/xfixes"
 	"github.com/jezek/xgb/xproto"
 	"github.com/jezek/xgb/xtest"
 )
 
 type linuxBackend struct {
-	mu          sync.Mutex
-	conn        *xgb.Conn
-	root        xproto.Window
-	width       int
-	height      int
-	pointerMask byte
-	keycodes    map[uint32]keyBinding
-	shiftKey    byte
-	shiftHeld   bool
-	synthShift  bool
+	mu            sync.Mutex
+	conn          *xgb.Conn
+	root          xproto.Window
+	width         int
+	height        int
+	pointerMask   byte
+	keycodes      map[uint32]keyBinding
+	shiftKey      byte
+	shiftHeld     bool
+	synthShift    bool
+	xfixesEnabled bool
 }
 
 type keyBinding struct {
@@ -64,6 +66,13 @@ func Open() (Backend, error) {
 		width:    int(screen.WidthInPixels),
 		height:   int(screen.HeightInPixels),
 		keycodes: make(map[uint32]keyBinding),
+	}
+	// XFIXES is optional: without it cursor shapes fall back to frame-embedded
+	// pixels rather than failing the session.
+	if err := xfixes.Init(conn); err == nil {
+		if version, versionErr := xfixes.QueryVersion(conn, 4, 0).Reply(); versionErr == nil && version != nil && version.MajorVersion >= 4 {
+			b.xfixesEnabled = true
+		}
 	}
 	b.loadKeymap(int(setup.MinKeycode), int(setup.MaxKeycode))
 	return b, nil
@@ -130,7 +139,51 @@ func (b *linuxBackend) Capture() (*image.RGBA, error) {
 	return img, nil
 }
 
-func (b *linuxBackend) Cursor() *CursorImage { return nil }
+func (b *linuxBackend) Cursor() *CursorImage {
+	if !b.xfixesEnabled {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	reply, err := xfixes.GetCursorImage(b.conn).Reply()
+	if err != nil || reply == nil {
+		return nil
+	}
+	return xfixesCursorImage(int(reply.Xhot), int(reply.Yhot), int(reply.Width), int(reply.Height), reply.CursorImage)
+}
+
+// xfixesCursorImage converts an XFixes ARGB cursor reply into the platform
+// cursor shape. XFixes pixels are premultiplied ARGB; the RFB cursor encoder
+// uses a 1-bit mask plus RGB colors.
+func xfixesCursorImage(hotspotX, hotspotY int, width, height int, pixels []uint32) *CursorImage {
+	if width <= 0 || height <= 0 || width > 256 || height > 256 || len(pixels) < width*height {
+		return nil
+	}
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for i := 0; i < width*height; i++ {
+		argb := pixels[i]
+		alpha := uint8(argb >> 24)
+		r := uint8(argb >> 16)
+		g := uint8(argb >> 8)
+		b := uint8(argb)
+		if alpha > 0 && alpha < 255 {
+			r = uint8(min(255, int(r)*255/int(alpha)))
+			g = uint8(min(255, int(g)*255/int(alpha)))
+			b = uint8(min(255, int(b)*255/int(alpha)))
+		}
+		img.Pix[i*4] = r
+		img.Pix[i*4+1] = g
+		img.Pix[i*4+2] = b
+		img.Pix[i*4+3] = alpha
+	}
+	return &CursorImage{
+		HotspotX: hotspotX,
+		HotspotY: hotspotY,
+		Width:    width,
+		Height:   height,
+		Image:    img,
+	}
+}
 
 func (b *linuxBackend) fakeInput(eventType, detail byte, x, y int16) {
 	_ = xtest.FakeInputChecked(b.conn, eventType, detail, 0, b.root, x, y, 0).Check()

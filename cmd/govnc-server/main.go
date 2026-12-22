@@ -6,10 +6,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -58,6 +60,24 @@ func (l *sessionLog) fatal(err error) {
 	os.Exit(1)
 }
 
+type countingStream struct {
+	io.ReadWriteCloser
+	bytesIn  atomic.Int64
+	bytesOut atomic.Int64
+}
+
+func (s *countingStream) Read(p []byte) (int, error) {
+	n, err := s.ReadWriteCloser.Read(p)
+	s.bytesIn.Add(int64(n))
+	return n, err
+}
+
+func (s *countingStream) Write(p []byte) (int, error) {
+	n, err := s.ReadWriteCloser.Write(p)
+	s.bytesOut.Add(int64(n))
+	return n, err
+}
+
 func writeFingerprintFile(path, fingerprint string) error {
 	if path == "" {
 		return nil
@@ -101,7 +121,7 @@ func main() {
 		}
 	}()
 
-	log.write(fmt.Sprintf("GoVNC server %s starting: %s", buildinfo.Version, cfg))
+	log.write(fmt.Sprintf("GoVNC server %s starting (pid=%d): %s", buildinfo.Version, os.Getpid(), cfg))
 	hostname, _ := os.Hostname()
 	backend, err := platform.Open()
 	if err != nil {
@@ -125,10 +145,11 @@ func main() {
 		log.fatal(fmt.Errorf("write TLS fingerprint file: %w", err))
 	}
 
-	stream, err := relayws.Dial(cfg.Relay.URL, cfg.Relay.Ticket, 15*time.Second)
+	rawStream, err := relayws.Dial(cfg.Relay.URL, cfg.Relay.Ticket, 15*time.Second)
 	if err != nil {
 		log.fatal(err)
 	}
+	stream := &countingStream{ReadWriteCloser: rawStream}
 	defer stream.Close()
 	log.write("connected to relay")
 
@@ -193,7 +214,7 @@ func main() {
 	if err != nil {
 		log.fatal(err)
 	}
-	log.write("session ended")
+	log.write(fmt.Sprintf("session ended: bytesIn=%d bytesOut=%d", stream.bytesIn.Load(), stream.bytesOut.Load()))
 }
 
 func convertCursor(cursor *platform.CursorImage) *rfb.CursorImage {

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bangsmackpow/govnc/internal/relayuri"
@@ -59,6 +60,16 @@ type ServerMessage struct {
 	LastEncoding string
 	Cursor       *CursorImage
 	Clipboard    string
+}
+
+// Stats is a snapshot of client-side traffic and framebuffer counters.
+type Stats struct {
+	BytesIn  int64
+	BytesOut int64
+	Frames   uint64
+	Width    int
+	Height   int
+	Desktop  string
 }
 
 // ProtocolError is a malformed or unsupported RFB server message.
@@ -123,6 +134,8 @@ type Client struct {
 	zlibDecoder            *zrle.ZlibStreamDecoder
 	utf8ClipboardSupported bool
 	lastEncoding           string
+	bytesWritten           atomic.Int64
+	frames                 atomic.Uint64
 }
 
 // Dial connects via TCP or the OpenRMM WebSocket relay and completes the RFB
@@ -648,7 +661,11 @@ func (c *Client) write(p []byte) error {
 	if c.stream == nil {
 		return errors.New("RFB connection is closed")
 	}
-	return writeAll(c.stream, p)
+	if err := writeAll(c.stream, p); err != nil {
+		return err
+	}
+	c.bytesWritten.Add(int64(len(p)))
+	return nil
 }
 
 func (c *Client) sendSetPixelFormat() error {
@@ -830,6 +847,9 @@ func (c *Client) handleFramebufferUpdate() (ServerMessage, error) {
 		default:
 			return ServerMessage{}, &ProtocolError{fmt.Sprintf("server sent unsupported framebuffer encoding %d", encoding)}
 		}
+	}
+	if pixelsChanged {
+		c.frames.Add(1)
 	}
 	c.fbMu.RLock()
 	width, height := c.width, c.height
@@ -1290,7 +1310,20 @@ func (c *Client) DesktopName() string {
 func (c *Client) SecurityDescription() string { return c.securityDesc }
 func (c *Client) TLSFingerprint() string      { return c.tlsFingerprint }
 func (c *Client) LastEncoding() string        { return c.lastEncoding }
-func (c *Client) IsConnected() bool           { return c.connected }
+func (c *Client) Stats() Stats {
+	c.fbMu.RLock()
+	width, height, desktop := c.width, c.height, c.desktopName
+	c.fbMu.RUnlock()
+	return Stats{
+		BytesIn:  c.reader.bytesRead.Load(),
+		BytesOut: c.bytesWritten.Load(),
+		Frames:   c.frames.Load(),
+		Width:    width,
+		Height:   height,
+		Desktop:  desktop,
+	}
+}
+func (c *Client) IsConnected() bool { return c.connected }
 
 // Close closes the connection.
 func (c *Client) Close() error {
