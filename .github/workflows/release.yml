@@ -12,6 +12,9 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -33,6 +36,10 @@ jobs:
           $ldflags = "-s -w -X github.com/bangsmackpow/govnc/internal/buildinfo.Version=$version"
           go build -trimpath -ldflags $ldflags -o dist/windows/GoVNC.exe ./cmd/govnc
           go build -trimpath -ldflags $ldflags -o dist/windows/GoVNCServer.exe ./cmd/govnc-server
+      - name: Sign Windows executables
+        if: ${{ env.WINDOWS_CERTIFICATE_BASE64 != '' }}
+        shell: pwsh
+        run: ./scripts/sign-windows.ps1 -Paths "dist/windows/GoVNC.exe","dist/windows/GoVNCServer.exe"
       - name: Install WiX
         shell: pwsh
         run: |
@@ -48,6 +55,10 @@ jobs:
             -d Version=$wixVersion `
             -d SourceDir=dist/windows `
             -o "dist/windows/GoVNC-$version-x64.msi"
+      - name: Sign Windows MSI
+        if: ${{ env.WINDOWS_CERTIFICATE_BASE64 != '' }}
+        shell: pwsh
+        run: ./scripts/sign-windows.ps1 -Paths "dist/windows/GoVNC-${{ steps.version.outputs.version }}-x64.msi"
       - uses: actions/upload-artifact@v4
         with:
           name: dist-windows
@@ -55,6 +66,10 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
+    env:
+      LINUX_GPG_PRIVATE_KEY_BASE64: ${{ secrets.LINUX_GPG_PRIVATE_KEY_BASE64 }}
+      LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+      LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux GUI build dependencies
@@ -87,6 +102,12 @@ jobs:
           export PATH="$HOME/go/bin:$PATH"
           chmod +x scripts/build-linux-packages.sh packaging/linux/postinstall.sh
           scripts/build-linux-packages.sh "$version" amd64
+      - name: Sign Linux artifacts
+        if: ${{ env.LINUX_GPG_PRIVATE_KEY_BASE64 != '' }}
+        shell: bash
+        run: |
+          chmod +x scripts/sign-linux.sh
+          scripts/sign-linux.sh dist/linux/*
       - uses: actions/upload-artifact@v4
         with:
           name: dist-linux-amd64
@@ -94,6 +115,10 @@ jobs:
 
   linux-arm64:
     runs-on: ubuntu-24.04-arm
+    env:
+      LINUX_GPG_PRIVATE_KEY_BASE64: ${{ secrets.LINUX_GPG_PRIVATE_KEY_BASE64 }}
+      LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+      LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux GUI build dependencies
@@ -126,6 +151,12 @@ jobs:
           export PATH="$HOME/go/bin:$PATH"
           chmod +x scripts/build-linux-packages.sh packaging/linux/postinstall.sh
           scripts/build-linux-packages.sh "$version" arm64
+      - name: Sign Linux artifacts
+        if: ${{ env.LINUX_GPG_PRIVATE_KEY_BASE64 != '' }}
+        shell: bash
+        run: |
+          chmod +x scripts/sign-linux.sh
+          scripts/sign-linux.sh dist/linux/*
       - uses: actions/upload-artifact@v4
         with:
           name: dist-linux-arm64
@@ -133,6 +164,14 @@ jobs:
 
   darwin:
     runs-on: macos-15
+    env:
+      APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+      APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+      APPLE_DEVELOPER_ID_APPLICATION_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_IDENTITY }}
+      APPLE_DEVELOPER_ID_INSTALLER_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_IDENTITY }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+      APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -186,6 +225,12 @@ jobs:
           mkdir -p build/darwin/remotepkgroot/Applications
           cp -R "$remote" build/darwin/remotepkgroot/Applications/
           pkgbuild --root build/darwin/remotepkgroot --identifier com.builtnetwork.openrmm.remote --version "$version" --install-location / "dist/darwin/OpenRMMRemote-$version-universal.pkg"
+      - name: Sign, package, and notarize macOS artifacts
+        if: ${{ env.APPLE_DEVELOPER_ID_P12_BASE64 != '' }}
+        shell: bash
+        run: |
+          chmod +x scripts/sign-darwin.sh
+          scripts/sign-darwin.sh "${{ steps.version.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
           name: dist-darwin

@@ -126,7 +126,11 @@ monitoring.
    status parity with Windows.
 5. Optional follow-on: Wayland PipeWire/portal capture backend and macOS multi-display selection.
 
-## Milestone 5 — Signing, hardening, and rollout
+## Milestone 5 - Signing, hardening, and rollout
+
+Status: optional signing/notarization hooks are implemented in the release workflow (`scripts/sign-windows.ps1`,
+`sign-darwin.sh`, `sign-linux.sh`); configured certificate secrets and signed-artifact validation are still
+required before a signed release.
 
 1. **Signing/notarization:** Authenticode for Windows EXE/MSI, Apple Developer ID + notarization for `GoVNC.app`
    and `OpenRMMRemote.app`/pkg (coordinating TCC identity stability), and Linux package/repository signing.

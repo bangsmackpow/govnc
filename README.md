@@ -219,8 +219,21 @@ Swift helper and verifies universal `lipo` builds of both Go binaries. Tagged re
   (server + helper bundle), and universal binaries
 - `govnc-release-manifest.json` and `SHA256SUMS`
 
-Authenticode signing and Apple Developer ID signing/notarization are not wired yet; certificate signing steps can
-be added once those secrets are available.
+The release workflow supports optional signing when repository secrets are configured; without secrets it still
+builds and publishes the same unsigned artifacts for dry runs.
+
+- **Windows Authenticode:** `WINDOWS_CERTIFICATE_BASE64` (PFX base64) and `WINDOWS_CERTIFICATE_PASSWORD`; signs and
+  verifies `GoVNC.exe`, `GoVNCServer.exe`, and the MSI with `scripts/sign-windows.ps1`.
+- **macOS Developer ID/notarization:** `APPLE_DEVELOPER_ID_P12_BASE64` and `APPLE_DEVELOPER_ID_P12_PASSWORD`
+  (optionally `APPLE_DEVELOPER_ID_APPLICATION_IDENTITY` / `APPLE_DEVELOPER_ID_INSTALLER_IDENTITY`), plus
+  `APPLE_TEAM_ID`, `APPLE_NOTARY_APPLE_ID`, and `APPLE_NOTARY_PASSWORD` for notarization/stapling via
+  `scripts/sign-darwin.sh`. The script signs universal binaries and both `.app` bundles, rebuilds signed/notarized
+  zips and packages, and staples them before upload.
+- **Linux GPG:** `LINUX_GPG_PRIVATE_KEY_BASE64` (optional `LINUX_GPG_KEY_ID`, `LINUX_GPG_PASSPHRASE`);
+  `scripts/sign-linux.sh` creates and verifies detached `.asc` signatures for binaries and packages.
+
+The release manifest and `SHA256SUMS` are generated after these steps, so they cover signed/stapled artifacts.
+macOS TCC grants should be validated against the final signed bundle identity before broad rollout.
 
 **Verification evidence (2026-12-21):**
 
@@ -613,7 +626,7 @@ govnc/
   internal\buildinfo\       version variable for release ldflags
   native\darwin\main.swift  ScreenCaptureKit/CGEvent/NSPasteboard helper
   packaging\                Windows WiX, Linux nfpm config, macOS Info.plists
-  scripts\                  build-linux-packages.sh, release-manifest.mjs
+  scripts\                  build-linux-packages.sh, release-manifest.mjs, sign-windows.ps1, sign-darwin.sh, sign-linux.sh
   .github\workflows\        ci.yml and release.yml
   dist\GoVNC.exe            legacy portable single-file viewer
   app.manifest              legacy asInvoker manifest
