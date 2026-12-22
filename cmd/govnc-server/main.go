@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -96,17 +97,35 @@ func writeFingerprintFile(path, fingerprint string) error {
 }
 
 func main() {
-	for _, arg := range os.Args[1:] {
-		switch arg {
-		case "--version", "-version":
+	var sessionEnvPath string
+	for index := 1; index < len(os.Args); index++ {
+		arg := os.Args[index]
+		switch {
+		case arg == "--version" || arg == "-version":
 			fmt.Printf("GoVNC Server %s\n", buildinfo.Version)
 			return
-		case "--help", "-h", "/?":
-			fmt.Println("Usage: govnc-server [--version|--help]")
+		case arg == "--help" || arg == "-h" || arg == "/?":
+			fmt.Println("Usage: govnc-server [--version|--help] [--session-env <file>]")
 			fmt.Println("Session configuration is supplied by GOVNC_RELAY_URL, GOVNC_RELAY_AUTH,")
 			fmt.Println("GOVNC_SESSION_ID, GOVNC_MAX_SECONDS, GOVNC_LOG, GOVNC_TLS_FINGERPRINT_FILE,")
-			fmt.Println("and (Windows) GOVNC_SAS_EVENT.")
+			fmt.Println("GOVNC_PID_FILE, and (Windows) GOVNC_SAS_EVENT, or loaded with --session-env")
+			fmt.Println("for the macOS application-bundle launch path.")
 			return
+		case arg == "--session-env":
+			if index+1 >= len(os.Args) || strings.TrimSpace(os.Args[index+1]) == "" {
+				fmt.Fprintln(os.Stderr, "fatal: --session-env requires a file path")
+				os.Exit(1)
+			}
+			sessionEnvPath = os.Args[index+1]
+			index++
+		case strings.HasPrefix(arg, "--session-env="):
+			sessionEnvPath = strings.TrimPrefix(arg, "--session-env=")
+		}
+	}
+	if sessionEnvPath != "" {
+		if err := session.LoadEnvFile(sessionEnvPath); err != nil {
+			fmt.Fprintf(os.Stderr, "fatal: load session env: %v\n", err)
+			os.Exit(1)
 		}
 	}
 
@@ -122,6 +141,12 @@ func main() {
 	}()
 
 	log.write(fmt.Sprintf("GoVNC server %s starting (pid=%d): %s", buildinfo.Version, os.Getpid(), cfg))
+	if cfg.PIDFile != "" {
+		if err := writeFingerprintFile(cfg.PIDFile, fmt.Sprintf("%d\n", os.Getpid())); err != nil {
+			log.fatal(fmt.Errorf("write PID file: %w", err))
+		}
+		defer os.Remove(cfg.PIDFile)
+	}
 	hostname, _ := os.Hostname()
 	backend, err := platform.Open()
 	if err != nil {

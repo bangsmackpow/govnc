@@ -52,10 +52,10 @@ func sendError(_ output: FileHandle, _ message: String) {
 func permissionError() -> String? {
     var problems: [String] = []
     if !CGPreflightScreenCaptureAccess() {
-        problems.append("Screen Recording permission is not granted. Open System Settings > Privacy & Security > Screen Recording and enable OpenRMM Remote (OpenRMMRemote.app), then retry.")
+        problems.append("Screen Recording permission is not granted. Open System Settings > Privacy & Security > Screen Recording, click +, add /Applications/OpenRMMRemote.app (OpenRMM Remote), enable it, then retry. Do not grant Screen Recording to OpenRMM Agent/rmm-agent; macOS attributes remote desktop permissions to OpenRMMRemote.app.")
     }
     if !AXIsProcessTrusted() {
-        problems.append("Accessibility permission is not granted. Open System Settings > Privacy & Security > Accessibility and enable OpenRMM Remote (OpenRMMRemote.app), then retry.")
+        problems.append("Accessibility permission is not granted. Open System Settings > Privacy & Security > Accessibility, click +, add /Applications/OpenRMMRemote.app (OpenRMM Remote), enable it, then retry. Do not grant Accessibility to OpenRMM Agent/rmm-agent; macOS attributes remote desktop permissions to OpenRMMRemote.app.")
     }
     if problems.isEmpty { return nil }
     return problems.joined(separator: " ")

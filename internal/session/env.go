@@ -20,6 +20,7 @@ const (
 	EnvLog             = "GOVNC_LOG"
 	EnvFingerprintFile = "GOVNC_TLS_FINGERPRINT_FILE"
 	EnvSASEvent        = "GOVNC_SAS_EVENT"
+	EnvPIDFile         = "GOVNC_PID_FILE"
 
 	DefaultMaxSeconds = 1800
 	MaxSessionSeconds = 3600
@@ -33,6 +34,7 @@ type ServerConfig struct {
 	LogPath         string
 	FingerprintFile string
 	SASEvent        string
+	PIDFile         string
 }
 
 // ConfigFromEnv parses and validates the agent-provided environment.
@@ -77,6 +79,7 @@ func ConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 		LogPath:         strings.TrimSpace(getenv(EnvLog)),
 		FingerprintFile: strings.TrimSpace(getenv(EnvFingerprintFile)),
 		SASEvent:        strings.TrimSpace(getenv(EnvSASEvent)),
+		PIDFile:         strings.TrimSpace(getenv(EnvPIDFile)),
 	}, nil
 }
 
