@@ -241,7 +241,7 @@ does not expose a network listener.
 ### CI, release artifacts, and validation status
 
 GitHub Actions (`.github/workflows/ci.yml`) runs Go vet/test/build on Ubuntu, Windows (`windows-latest`) and
-macOS (`macos-15`, pinned because `macos-latest` currently maps to capacity-constrained macOS 26 arm64), a native
+macOS (`macos-15-intel`, which avoids the constrained ARM64 runner queue and cross-builds universal binaries), a native
 `ubuntu-24.04-arm` job for arm64 viewer/server, the legacy C# non-UI suite, and on macOS compiles the universal
 Swift helper and verifies universal `lipo` builds of both Go binaries. Tagged releases
 (`.github/workflows/release.yml`) publish:

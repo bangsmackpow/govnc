@@ -7,5 +7,6 @@ brag-output/composition/.thumbnails/
 brag-output/composition/.waveform-cache/
 *.user
 
-# Go release build scratch
+# Go release build scratch and local validation builds
 build/
+.local/
