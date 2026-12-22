@@ -253,7 +253,10 @@ Swift helper and verifies universal `lipo` builds of both Go binaries. Tagged re
 - `govnc-release-manifest.json` and `SHA256SUMS`
 
 The release workflow supports optional signing when repository secrets are configured; without secrets it still
-builds and publishes the same unsigned artifacts for dry runs.
+builds the same unsigned artifacts. A manual `workflow_dispatch` run accepts an optional `version` input
+(default `2.0.0-dev`), does not publish a GitHub Release, and uploads a flat `govnc-release-<version>` artifact
+containing `govnc-release-manifest.json`, `SHA256SUMS`, and every Windows/Linux/macOS artifact ready for OpenRMM
+staging. `SHA256SUMS` uses the same flat artifact filenames as the published GitHub Release assets.
 
 - **Windows Authenticode:** `WINDOWS_CERTIFICATE_BASE64` (PFX base64) and `WINDOWS_CERTIFICATE_PASSWORD`; signs and
   verifies `GoVNC.exe`, `GoVNCServer.exe`, and the MSI with `scripts/sign-windows.ps1`.

@@ -6,6 +6,8 @@ All notable changes to GoVNC are documented here.
 
 ### Added
 
+- Release workflow dry runs accept a version input and upload a flat `govnc-release-<version>` download bundle (manifest, `SHA256SUMS`, and all platform artifacts) without publishing a GitHub Release; `SHA256SUMS` now uses flat release asset filenames.
+- Windows backend opts into per-monitor DPI awareness before screen metrics, GDI capture, and `SendInput` so scaled displays use physical-pixel capture/input coordinates; verified through the full OpenRMM Windows E2E remote-session path.
 - Go 2.0 protocol core: `internal/zrle` (incremental DEFLATE + ZRLE tiles), `internal/relayws` (OpenRMM relay WebSocket stream), and `internal/rfb` (RFB client/server, VeNCrypt/TLS pinning, VNC auth, cursor/clipboard/input, Raw/CopyRect/RRE/Hextile/ZRLE).
 - In-process TLS integration tests covering client/server handshake, ZRLE framebuffer updates, cursor, incremental damage, input events, clipboard, and fingerprint mismatch handling.
 - Gio viewer (`internal/viewer`, `cmd/govnc`) wired to the Go RFB client and relay transport, with protocol registration on Windows/Linux/macOS.

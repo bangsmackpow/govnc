@@ -73,9 +73,10 @@ for (const entry of fs.readdirSync(distDir, { withFileTypes: true })) {
   if (!entry.isDirectory()) continue;
   for (const child of fs.readdirSync(path.join(distDir, entry.name), { withFileTypes: true })) {
     if (!child.isFile()) continue;
-    const relative = path.join(entry.name, child.name).replaceAll("\\", "/");
-    const bytes = fs.readFileSync(path.join(distDir, relative));
-    lines.push(`${createHash("sha256").update(bytes).digest("hex")}  ${relative}`);
+    const bytes = fs.readFileSync(path.join(distDir, entry.name, child.name));
+    // Release assets and the dry-run download bundle are published flat, so
+    // checksum entries use the same flat basenames.
+    lines.push(`${createHash("sha256").update(bytes).digest("hex")}  ${child.name}`);
   }
 }
 lines.sort();

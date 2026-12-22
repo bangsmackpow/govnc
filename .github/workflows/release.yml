@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build for an unsigned dry run (defaults to 2.0.0-dev)"
+        required: false
+        default: "2.0.0-dev"
 
 permissions:
   contents: write
@@ -24,9 +29,12 @@ jobs:
       - name: Set version
         id: version
         shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           $version = "${{ github.ref_name }}".TrimStart("v")
-          if ("${{ github.event_name }}" -ne "push" -or $version -eq "") { $version = "0.0.0-dev" }
+          if ("${{ github.event_name }}" -ne "push" -or $version -eq "") { $version = $env:INPUT_VERSION }
+          if ([string]::IsNullOrWhiteSpace($version)) { $version = "2.0.0-dev" }
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Build Windows binaries
         shell: pwsh
@@ -82,9 +90,11 @@ jobs:
           cache: true
       - name: Set version
         id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          if [ "${{ github.event_name }}" != "push" ]; then version="0.0.0-dev"; fi
+          if [ "${{ github.event_name }}" != "push" ] || [ -z "$version" ]; then version="${INPUT_VERSION:-2.0.0-dev}"; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Build Linux amd64 binaries
         run: |
@@ -131,9 +141,11 @@ jobs:
           cache: true
       - name: Set version
         id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          if [ "${{ github.event_name }}" != "push" ]; then version="0.0.0-dev"; fi
+          if [ "${{ github.event_name }}" != "push" ] || [ -z "$version" ]; then version="${INPUT_VERSION:-2.0.0-dev}"; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Build Linux arm64 binaries
         run: |
@@ -180,9 +192,11 @@ jobs:
           cache: true
       - name: Set version
         id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          if [ "${{ github.event_name }}" != "push" ]; then version="0.0.0-dev"; fi
+          if [ "${{ github.event_name }}" != "push" ] || [ -z "$version" ]; then version="${INPUT_VERSION:-2.0.0-dev}"; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Build universal macOS binaries
         run: |
@@ -246,11 +260,28 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
-      - name: Build release manifest and checksums
+      - name: Set version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          if [ "${{ github.event_name }}" != "push" ]; then version="0.0.0-dev"; fi
-          node scripts/release-manifest.mjs dist "$version" dist/govnc-release-manifest.json
+          if [ "${{ github.event_name }}" != "push" ] || [ -z "$version" ]; then version="${INPUT_VERSION:-2.0.0-dev}"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build release manifest and checksums
+        run: |
+          node scripts/release-manifest.mjs dist "${{ steps.version.outputs.version }}" dist/govnc-release-manifest.json
+      - name: Assemble flat unsigned download bundle
+        run: |
+          rm -rf bundle
+          mkdir -p bundle
+          cp dist/govnc-release-manifest.json dist/SHA256SUMS bundle/
+          cp dist/windows/* dist/linux/* dist/darwin/* bundle/
+          ls -l bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: govnc-release-${{ steps.version.outputs.version }}
+          path: bundle
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
