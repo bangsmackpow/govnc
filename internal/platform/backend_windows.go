@@ -52,6 +52,8 @@ var (
 	procGetDC               = user32.NewProc("GetDC")
 	procReleaseDC           = user32.NewProc("ReleaseDC")
 	procGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
+	procSetProcessDPIAware  = user32.NewProc("SetProcessDPIAware")
+	procSetProcessDPICtx    = user32.NewProc("SetProcessDpiAwarenessContext")
 	procSendInput           = user32.NewProc("SendInput")
 	procOpenClipboard       = user32.NewProc("OpenClipboard")
 	procCloseClipboard      = user32.NewProc("CloseClipboard")
@@ -158,7 +160,21 @@ type bitmap struct {
 	Bits       uintptr
 }
 
+// enableDPIAwareness makes screen metrics, GDI capture, and SendInput absolute
+// coordinates use physical pixels on scaled Windows displays. Must run before
+// any screen metrics or windows are created by the process.
+func enableDPIAwareness() {
+	if procSetProcessDPICtx.Find() == nil {
+		// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4.
+		if ok, _, _ := procSetProcessDPICtx.Call(^uintptr(3)); ok != 0 {
+			return
+		}
+	}
+	_, _, _ = procSetProcessDPIAware.Call()
+}
+
 func Open() (Backend, error) {
+	enableDPIAwareness()
 	width, _, _ := procGetSystemMetrics.Call(smCxScreen)
 	height, _, _ := procGetSystemMetrics.Call(smCyScreen)
 	if width == 0 || height == 0 {
