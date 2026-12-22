@@ -13,7 +13,7 @@ var sendKeyShortcuts = []sendKeyShortcut{
 	{Label: "Ctrl+Esc", Keysyms: []uint32{0xFFE3, 0xFF1B}},
 	{Label: "Alt+F4", Keysyms: []uint32{0xFFE9, 0xFFC1}},
 	{Label: "Ctrl+Shift+Esc", Keysyms: []uint32{0xFFE3, 0xFFE1, 0xFF1B}},
-	{Label: "Super", Keysyms: []uint32{0xFFEB}},
+	{Label: "Windows key", Keysyms: []uint32{0xFFEB}},
 }
 
 func sendKeySequence(send func(keysym uint32, down bool) error, keysyms []uint32) error {

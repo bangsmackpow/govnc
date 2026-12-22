@@ -71,6 +71,9 @@ func (v *viewer) drainPrompts() {
 			}
 			v.promptReq = &req
 			v.promptJustOpened = true
+			v.toolsMenuOpen = false
+			v.sendKeysMenuOpen = false
+			v.aboutOpen = false
 			v.promptUserEditor.SetText("")
 			v.promptPasswordEditor.SetText("")
 			v.promptUserEditor.SingleLine = true

@@ -6,7 +6,9 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -56,6 +58,30 @@ func screenshotFilename(host string, port int, desktopName string, now time.Time
 		label = fmt.Sprintf("%s_%d", label, port)
 	}
 	return fmt.Sprintf("GoVNC_%s_%s_%03d.png", label, now.Format("20060102_150405"), now.Nanosecond()/1_000_000)
+}
+
+func openScreenshotsFolder() error {
+	dir := strings.TrimSpace(defaultScreenshotDir())
+	if dir == "" {
+		return errors.New("screenshot folder is unavailable")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("explorer.exe", dir)
+	case "darwin":
+		cmd = exec.Command("open", dir)
+	default:
+		cmd = exec.Command("xdg-open", dir)
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 // writeScreenshotPNG atomically writes a native-resolution PNG screenshot.

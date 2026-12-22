@@ -6,16 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"io"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"gioui.org/app"
 	"gioui.org/f32"
-	"gioui.org/font/gofont"
+	"gioui.org/font"
 	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -31,7 +31,6 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/bangsmackpow/govnc/internal/buildinfo"
 	"github.com/bangsmackpow/govnc/internal/endpoint"
 	"github.com/bangsmackpow/govnc/internal/rfb"
 )
@@ -81,23 +80,37 @@ type viewer struct {
 	connectBtn     widget.Clickable
 	disconnectBtn  widget.Clickable
 	fitBtn         widget.Clickable
-	viewOnlyBtn    widget.Clickable
-	clipboardBtn   widget.Clickable
-	sendClipBtn    widget.Clickable
 	fullScreenBtn  widget.Clickable
-	screenshotBtn  widget.Clickable
-	sendKeysBtn    widget.Clickable
-	autoHideBtn    widget.Clickable
-	shortcutBtns   []widget.Clickable
-	sendKeysOpen   bool
+	toolsBtn       widget.Clickable
+	topBarHover    widget.Clickable
+
+	toolsMenuOpen    bool
+	sendKeysMenuOpen bool
+	menuDismissBtn   widget.Clickable
+	menuBgBtn        widget.Clickable
+	submenuBgBtn     widget.Clickable
+	menuItems        [9]widget.Clickable
+	keysMenuItems    [6]widget.Clickable
+	toolsBtnPos      image.Point
+	toolsBtnSize     image.Point
+
+	aboutOpen  bool
+	aboutOKBtn widget.Clickable
+	aboutBgBtn widget.Clickable
+
+	hostSubmitted     bool
+	portSubmitted     bool
+	passwordSubmitted bool
 
 	promptUserEditor     widget.Editor
 	promptPasswordEditor widget.Editor
 	promptOKBtn          widget.Clickable
 	promptCancelBtn      widget.Clickable
 	promptTrustBtn       widget.Clickable
+	promptBackdropBtn    widget.Clickable
 	promptReq            *promptRequest
 	promptJustOpened     bool
+	promptEditorSubmit   bool
 	promptCh             chan promptRequest
 
 	done     chan struct{}
@@ -115,8 +128,11 @@ type viewer struct {
 	viewOnly          bool
 	clipboardMode     string
 	fullScreen        bool
+	autoReconnect     bool
 	autoHideToolbar   bool
 	toolbarShownUntil time.Time
+	pressedKeys       map[uint32]bool
+	lastFullscreenKey time.Time
 	prefsPath         string
 	telemetry         telemetryTracker
 	telemetryText     string
@@ -160,29 +176,23 @@ func Run(opts Options) error {
 		viewOnly:        opts.ViewOnly || prefs.ViewOnly,
 		clipboardMode:   clipboardMode,
 		fullScreen:      startFullScreen,
+		autoReconnect:   !opts.NoReconnect && strings.TrimSpace(opts.RelayURL) == "",
 		autoHideToolbar: prefs.AutoHideToolbar,
 		prefsPath:       prefsPath,
-		statusText:      "Disconnected",
+		statusText:      "Not connected",
 		promptCh:        make(chan promptRequest, 4),
 		done:            make(chan struct{}),
-		shortcutBtns:    make([]widget.Clickable, len(sendKeyShortcuts)),
+		pressedKeys:     map[uint32]bool{},
 	}
 	if v.clipboardMode == "" {
 		v.clipboardMode = "both"
 	}
-	v.theme = material.NewTheme()
-	v.theme.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
-	v.theme.Palette = material.Palette{
-		Fg:         color.NRGBA{R: 235, G: 239, B: 244, A: 255},
-		Bg:         color.NRGBA{R: 20, G: 23, B: 28, A: 255},
-		ContrastBg: color.NRGBA{R: 34, G: 211, B: 238, A: 255},
-		ContrastFg: color.NRGBA{R: 4, G: 16, B: 24, A: 255},
-	}
-	v.theme.TextSize = 13
+	v.theme = newViewerTheme()
 	v.hostEditor.SingleLine = true
 	v.portEditor.SingleLine = true
 	v.userEditor.SingleLine = true
 	v.passwordEditor.SingleLine = true
+	v.portEditor.Alignment = text.Middle
 	v.passwordEditor.Mask = '•'
 	v.hostEditor.SetText(opts.Host)
 	if opts.Port != 0 {
@@ -211,7 +221,7 @@ func Run(opts Options) error {
 	go func() {
 		window := new(app.Window)
 		v.w = window
-		winOpts := []app.Option{app.Title("GoVNC " + buildinfo.Version), app.Size(unit.Dp(1100), unit.Dp(740))}
+		winOpts := []app.Option{app.Title("GoVNC"), app.Size(unit.Dp(1180), unit.Dp(760))}
 		if startFullScreen {
 			winOpts = append(winOpts, app.Fullscreen.Option())
 		}
@@ -422,6 +432,32 @@ func (v *viewer) updateSession(gen uint64, fn func(*connectSettings)) {
 	v.mu.Unlock()
 }
 
+func formatConnectEndpoint(settings *connectSettings) string {
+	if settings == nil {
+		return ""
+	}
+	if strings.TrimSpace(settings.RelayURL) != "" {
+		return "OpenRMM remote session"
+	}
+	host := settings.Host
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
+	}
+	return fmt.Sprintf("%s:%d", host, settings.Port)
+}
+
+func sanitizeDesktopName(name string) string {
+	var builder strings.Builder
+	for _, r := range name {
+		if r < 0x20 || r == 0x7F {
+			builder.WriteByte(' ')
+			continue
+		}
+		builder.WriteRune(r)
+	}
+	return strings.TrimSpace(builder.String())
+}
+
 func (v *viewer) beginAttempt(settings *connectSettings, gen uint64, attempt int) {
 	v.mu.Lock()
 	if gen != v.gen || v.connected || v.connecting {
@@ -430,10 +466,11 @@ func (v *viewer) beginAttempt(settings *connectSettings, gen uint64, attempt int
 	}
 	v.connecting = true
 	v.errorText = ""
+	endpoint := formatConnectEndpoint(settings)
 	if attempt > 0 {
-		v.statusText = fmt.Sprintf("Reconnecting (attempt %d)…", attempt)
+		v.statusText = fmt.Sprintf("Reconnecting (attempt %d) to %s…", attempt, endpoint)
 	} else {
-		v.statusText = "Connecting…"
+		v.statusText = fmt.Sprintf("Connecting to %s…", endpoint)
 	}
 	v.cancelAttemptLocked()
 	abort := make(chan struct{})
@@ -444,6 +481,7 @@ func (v *viewer) beginAttempt(settings *connectSettings, gen uint64, attempt int
 	v.frameVersion++
 	v.cursor = nil
 	v.pointerInside = false
+	v.pointerMask = 0
 	v.pendingClipboard = ""
 	v.hasPendingClip = false
 	v.clipboardSeen = false
@@ -452,6 +490,7 @@ func (v *viewer) beginAttempt(settings *connectSettings, gen uint64, attempt int
 	v.telemetry = telemetryTracker{}
 	v.telemetryText = ""
 	v.toolbarShownUntil = time.Time{}
+	v.pressedKeys = map[uint32]bool{}
 	v.mu.Unlock()
 	v.invalidate()
 
@@ -541,7 +580,11 @@ func (v *viewer) beginAttempt(settings *connectSettings, gen uint64, attempt int
 	v.connected = true
 	v.connecting = false
 	v.errorText = ""
-	v.statusText = fmt.Sprintf("Connected · %s", client.SecurityDescription())
+	status := "Connected to " + endpoint
+	if name := sanitizeDesktopName(client.DesktopName()); name != "" {
+		status += " — " + name
+	}
+	v.statusText = status
 	v.mu.Unlock()
 	v.invalidate()
 	go v.readLoop(client, settings, gen)
@@ -605,6 +648,8 @@ func (v *viewer) onDisconnected(client *rfb.Client, settings *connectSettings, g
 	v.frameVersion++
 	v.pendingClipboard = ""
 	v.hasPendingClip = false
+	v.pointerMask = 0
+	v.pressedKeys = map[uint32]bool{}
 	v.telemetry = telemetryTracker{}
 	v.telemetryText = ""
 	v.statusText = "Disconnected"
@@ -626,7 +671,7 @@ func (v *viewer) scheduleReconnect(settings *connectSettings, gen uint64, attemp
 	}
 	delay := reconnectDelay(attempt)
 	v.mu.Lock()
-	if gen != v.gen {
+	if gen != v.gen || !v.autoReconnect {
 		v.mu.Unlock()
 		return
 	}
@@ -642,9 +687,15 @@ func (v *viewer) scheduleReconnect(settings *connectSettings, gen uint64, attemp
 			return
 		}
 		v.mu.Lock()
-		stale := gen != v.gen
+		stale := gen != v.gen || !v.autoReconnect
+		if stale {
+			if gen == v.gen && strings.HasPrefix(v.statusText, "Reconnecting") {
+				v.statusText = "Disconnected"
+			}
+		}
 		v.mu.Unlock()
 		if stale {
+			v.invalidate()
 			return
 		}
 		v.beginAttempt(settings, gen, attempt)
@@ -664,9 +715,11 @@ func (v *viewer) disconnect() {
 	v.frameVersion++
 	v.pendingClipboard = ""
 	v.hasPendingClip = false
+	v.pointerMask = 0
+	v.pressedKeys = map[uint32]bool{}
 	v.telemetry = telemetryTracker{}
 	v.telemetryText = ""
-	v.statusText = "Disconnected"
+	v.statusText = "Not connected"
 	v.errorText = ""
 	v.mu.Unlock()
 	if client != nil {
@@ -707,6 +760,75 @@ func (v *viewer) toggleAutoHideToolbar() {
 	v.mu.Unlock()
 	v.persistPreferences()
 	v.invalidate()
+}
+
+func (v *viewer) toggleViewOnly() {
+	v.mu.Lock()
+	v.viewOnly = !v.viewOnly
+	enabled := v.viewOnly
+	v.mu.Unlock()
+	if enabled {
+		v.releasePressedKeys()
+		v.releasePointerState()
+	}
+	v.persistPreferences()
+	v.invalidate()
+}
+
+func (v *viewer) toggleAutoReconnect() {
+	v.mu.Lock()
+	v.autoReconnect = !v.autoReconnect
+	if v.autoReconnect {
+		v.opts.NoReconnect = false
+	}
+	v.mu.Unlock()
+	v.invalidate()
+}
+
+func (v *viewer) toggleClipboardSend() {
+	v.mu.Lock()
+	send := clipboardAllowsSend(v.clipboardMode)
+	switch {
+	case send && v.clipboardMode == "both":
+		v.clipboardMode = "receive"
+	case send && v.clipboardMode == "send":
+		v.clipboardMode = "off"
+	case !send && v.clipboardMode == "receive":
+		v.clipboardMode = "both"
+	default:
+		v.clipboardMode = "send"
+	}
+	if !send {
+		v.clipboardSeen = false
+	}
+	v.mu.Unlock()
+	v.persistPreferences()
+	v.invalidate()
+}
+
+func (v *viewer) toggleClipboardReceive() {
+	v.mu.Lock()
+	receive := clipboardAllowsReceive(v.clipboardMode)
+	switch {
+	case receive && v.clipboardMode == "both":
+		v.clipboardMode = "send"
+	case receive && v.clipboardMode == "receive":
+		v.clipboardMode = "off"
+	case !receive && v.clipboardMode == "send":
+		v.clipboardMode = "both"
+	default:
+		v.clipboardMode = "receive"
+	}
+	v.mu.Unlock()
+	v.persistPreferences()
+	v.invalidate()
+}
+
+func (v *viewer) requestClipboardSend(gtx layout.Context) {
+	v.mu.Lock()
+	v.sendClipActive = true
+	v.mu.Unlock()
+	gtx.Execute(clipboard.ReadCmd{Tag: &v.clipboardTag})
 }
 
 func (v *viewer) sendShortcut(keysyms []uint32) {
@@ -756,57 +878,53 @@ func (v *viewer) saveScreenshot() {
 }
 
 func (v *viewer) layout(gtx layout.Context) {
-	if v.sendClipBtn.Clicked(gtx) {
-		v.mu.Lock()
-		v.sendClipActive = true
-		v.mu.Unlock()
-		gtx.Execute(clipboard.ReadCmd{Tag: &v.clipboardTag})
-	}
-	if v.connectBtn.Clicked(gtx) {
+	v.mu.Lock()
+	connected := v.connected
+	busy := v.connecting || connected
+	reconnecting := !connected && !v.connecting && strings.HasPrefix(v.statusText, "Reconnecting")
+	fitMode := v.fitMode
+	v.mu.Unlock()
+
+	// Process bar button clicks before laying out the controls so labels and
+	// disabled states reflect the new state in the same frame.
+	connectClicked := v.connectBtn.Clicked(gtx)
+	disconnectClicked := v.disconnectBtn.Clicked(gtx)
+	fitClicked := v.fitBtn.Clicked(gtx)
+	fullScreenClicked := v.fullScreenBtn.Clicked(gtx)
+	toolsClicked := v.toolsBtn.Clicked(gtx)
+
+	if connectClicked && !busy {
 		v.startConnectFromControls()
 	}
-	if v.disconnectBtn.Clicked(gtx) {
+	if disconnectClicked && (busy || reconnecting) {
 		v.disconnect()
 	}
-	if v.fitBtn.Clicked(gtx) {
+	if fitClicked && connected {
 		v.mu.Lock()
 		v.fitMode = !v.fitMode
 		v.mu.Unlock()
 		v.persistPreferences()
+		v.invalidate()
 	}
-	if v.viewOnlyBtn.Clicked(gtx) {
-		v.mu.Lock()
-		v.viewOnly = !v.viewOnly
-		v.mu.Unlock()
-		v.persistPreferences()
-	}
-	if v.clipboardBtn.Clicked(gtx) {
-		v.mu.Lock()
-		v.clipboardMode = cycleClipboardMode(v.clipboardMode)
-		v.mu.Unlock()
-		v.persistPreferences()
-	}
-	if v.fullScreenBtn.Clicked(gtx) {
+	if fullScreenClicked {
 		v.toggleFullscreen()
 	}
-	if v.screenshotBtn.Clicked(gtx) {
-		v.saveScreenshot()
-	}
-	if v.sendKeysBtn.Clicked(gtx) {
-		v.sendKeysOpen = !v.sendKeysOpen
-	}
-	if v.autoHideBtn.Clicked(gtx) {
-		v.toggleAutoHideToolbar()
-	}
-	if v.sendKeysOpen {
-		for i := range sendKeyShortcuts {
-			if v.shortcutBtns[i].Clicked(gtx) {
-				v.sendShortcut(sendKeyShortcuts[i].Keysyms)
-				v.sendKeysOpen = false
-				break
-			}
+	if toolsClicked {
+		if v.toolsMenuOpen {
+			v.toolsMenuOpen = false
+			v.sendKeysMenuOpen = false
+		} else if v.promptReq == nil && !v.aboutOpen {
+			v.toolsMenuOpen = true
+			v.sendKeysMenuOpen = false
 		}
 	}
+	_ = fitMode
+
+	if v.promptReq != nil || v.aboutOpen {
+		v.toolsMenuOpen = false
+		v.sendKeysMenuOpen = false
+	}
+
 	if e, ok := gtx.Event(transfer.TargetFilter{Target: &v.clipboardTag, Type: "application/text"}); ok {
 		if data, ok := e.(transfer.DataEvent); ok {
 			v.handleLocalClipboard(data)
@@ -816,7 +934,7 @@ func (v *viewer) layout(gtx layout.Context) {
 	hasPending := v.hasPendingClip
 	pending := v.pendingClipboard
 	v.hasPendingClip = false
-	connected := v.connected
+	connected = v.connected
 	clipMode := v.clipboardMode
 	frame := v.frame
 	frameVersion := v.frameVersion
@@ -833,13 +951,16 @@ func (v *viewer) layout(gtx layout.Context) {
 	}
 	v.mu.Lock()
 	telemetryText := v.telemetryText
+	notice := v.noticeText
 	fullScreen := v.fullScreen
 	autoHide := v.autoHideToolbar
+	viewOnly := v.viewOnly
 	pointerInside := v.pointerInside
 	pointerY := v.pointerPos.Y
 	shownUntil := v.toolbarShownUntil
 	v.mu.Unlock()
-	showChrome := toolbarChromeVisible(fullScreen && connected, autoHide, pointerInside, pointerY, time.Now(), shownUntil)
+	showChrome := toolbarChromeVisible(fullScreen && connected, autoHide, pointerInside, pointerY, time.Now(), shownUntil) ||
+		v.toolsMenuOpen || v.aboutOpen
 	if hasPending {
 		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(pending))})
 	}
@@ -848,7 +969,14 @@ func (v *viewer) layout(gtx layout.Context) {
 		gtx.Execute(clipboard.ReadCmd{Tag: &v.clipboardTag})
 	}
 
-	paint.Fill(gtx.Ops, color.NRGBA{R: 20, G: 23, B: 28, A: 255})
+	if connected && v.promptReq == nil && !v.aboutOpen {
+		// Keep keyboard focus on the remote desktop surface whenever a session
+		// is active. The toolbar inputs are disabled while connected, and modal
+		// dialogs take over focus while open.
+		gtx.Execute(key.FocusCmd{Tag: &v.canvasTag})
+	}
+
+	paint.Fill(gtx.Ops, uiWindowBg)
 
 	layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -859,38 +987,56 @@ func (v *viewer) layout(gtx layout.Context) {
 					}
 					return v.layoutControls(gtx, connected)
 				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return v.layoutCanvas(gtx, frame, frameVersion, connected)
+				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if !showChrome {
 						return layout.Dimensions{}
 					}
-					v.mu.Lock()
-					status := v.statusText
-					errText := v.errorText
-					notice := v.noticeText
-					v.mu.Unlock()
-					if errText != "" {
-						status += " · " + errText
-					} else if notice != "" {
-						status += " · " + notice
-					} else if connected && telemetryText != "" {
-						status += " · " + telemetryText
-					}
-					statusLabel := material.Label(v.theme, unit.Sp(11), status)
-					statusLabel.Color = color.NRGBA{R: 148, G: 163, B: 184, A: 255}
-					return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return statusLabel.Layout(gtx)
-					})
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return v.layoutCanvas(gtx, frame, frameVersion, connected)
+					infoText := v.statusInfo(connected, viewOnly, frame, telemetryText)
+					return v.layoutStatusBar(gtx, connected, viewOnly, infoText)
 				}),
 			)
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			if showChrome && fullScreen && connected && autoHide && v.topBarHover.Hovered() {
+				v.mu.Lock()
+				v.toolbarShownUntil = time.Now().Add(4 * time.Second)
+				v.mu.Unlock()
+			}
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			if strings.TrimSpace(notice) == "" {
+				return layout.Dimensions{}
+			}
+			bottomInset := gtx.Dp(unit.Dp(18))
+			if showChrome {
+				bottomInset += gtx.Dp(unit.Dp(27))
+			}
+			v.layoutToast(gtx, notice, bottomInset)
+			return layout.Dimensions{Size: gtx.Constraints.Max}
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			if v.promptReq == nil {
 				return layout.Dimensions{}
 			}
 			v.layoutPrompt(gtx)
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			if !v.aboutOpen {
+				return layout.Dimensions{}
+			}
+			v.layoutAbout(gtx)
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			if !v.toolsMenuOpen {
+				return layout.Dimensions{}
+			}
+			v.layoutToolsMenu(gtx, connected, frame != nil && !frame.Bounds().Empty())
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		}),
 	)
@@ -919,6 +1065,9 @@ func (v *viewer) layoutPrompt(gtx layout.Context) {
 		v.answerPrompt(promptResponse{canceled: true})
 		return
 	}
+	if v.promptBackdropBtn.Clicked(gtx) {
+		// Swallow clicks on the dimmed backdrop; the prompt stays open.
+	}
 	if v.promptJustOpened {
 		v.promptJustOpened = false
 		if req.kind == promptCredentials {
@@ -927,12 +1076,16 @@ func (v *viewer) layoutPrompt(gtx layout.Context) {
 			gtx.Execute(key.FocusCmd{Tag: &v.promptPasswordEditor})
 		}
 	}
+	v.promptEditorSubmit = false
 
 	layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			defer clip.Rect(image.Rectangle{Max: gtx.Constraints.Max}).Push(gtx.Ops).Pop()
-			paint.Fill(gtx.Ops, color.NRGBA{R: 5, G: 8, B: 12, A: 205})
-			return layout.Dimensions{Size: gtx.Constraints.Max}
+			gtx.Constraints.Min = gtx.Constraints.Max
+			return v.promptBackdropBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				defer clip.Rect(image.Rectangle{Max: gtx.Constraints.Max}).Push(gtx.Ops).Pop()
+				paint.Fill(gtx.Ops, uiOverlay)
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			})
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(560)))
@@ -940,12 +1093,19 @@ func (v *viewer) layoutPrompt(gtx layout.Context) {
 			dims := v.promptContent(gtx, req)
 			call := macro.Stop()
 			rect := image.Rectangle{Max: dims.Size}
-			defer clip.RRect{Rect: rect, NW: 8, NE: 8, SE: 8, SW: 8}.Push(gtx.Ops).Pop()
-			paint.Fill(gtx.Ops, color.NRGBA{R: 28, G: 32, B: 41, A: 255})
+			defer clip.UniformRRect(rect, gtx.Dp(unit.Dp(5))).Push(gtx.Ops).Pop()
+			paint.FillShape(gtx.Ops, uiBorder, clip.UniformRRect(rect, gtx.Dp(unit.Dp(5))).Op(gtx.Ops))
+			if rect.Dx() > 2 && rect.Dy() > 2 {
+				paint.FillShape(gtx.Ops, uiDialogBg, clip.UniformRRect(rect.Inset(1), gtx.Dp(unit.Dp(4))).Op(gtx.Ops))
+			}
 			call.Add(gtx.Ops)
 			return dims
 		}),
 	)
+	if v.promptEditorSubmit && v.promptReq == req && req.kind != promptCertificate {
+		v.promptEditorSubmit = false
+		v.submitPrompt(req)
+	}
 }
 
 func (v *viewer) submitPrompt(req *promptRequest) {
@@ -961,14 +1121,15 @@ func (v *viewer) submitPrompt(req *promptRequest) {
 }
 
 func (v *viewer) promptTitle(gtx layout.Context, text string) layout.Dimensions {
-	label := material.Label(v.theme, unit.Sp(15), text)
-	label.Color = color.NRGBA{R: 103, G: 232, B: 249, A: 255}
+	label := material.Label(v.theme, unit.Sp(16), text)
+	label.Color = uiBrand
+	label.Font.Weight = font.Bold
 	return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, label.Layout)
 }
 
 func (v *viewer) promptDetail(gtx layout.Context, text string) layout.Dimensions {
-	label := material.Label(v.theme, unit.Sp(11), text)
-	label.Color = color.NRGBA{R: 190, G: 198, B: 212, A: 255}
+	label := material.Label(v.theme, unit.Sp(12), text)
+	label.Color = uiTextSoft
 	return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, label.Layout)
 }
 
@@ -982,16 +1143,23 @@ func (v *viewer) promptEditorWidth(gtx layout.Context, e *widget.Editor, hint st
 }
 
 func (v *viewer) promptButtons(gtx layout.Context, primary, accept, cancel string, primaryBtn, trustBtn *widget.Clickable) layout.Dimensions {
+	target := primaryBtn
+	if trustBtn != nil {
+		target = trustBtn
+	}
+	base := uiButtonStyle{
+		height: unit.Dp(30), textSize: unit.Sp(12.25), padH: unit.Dp(12),
+		padV: unit.Dp(4), radius: unit.Dp(2),
+	}
+	accent := base
+	accent.kind = uiButtonAccent
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if trustBtn != nil {
-				return material.Button(v.theme, trustBtn, primary).Layout(gtx)
-			}
-			return material.Button(v.theme, primaryBtn, primary).Layout(gtx)
+			return v.button(gtx, target, primary, accent)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return material.Button(v.theme, &v.promptCancelBtn, cancel).Layout(gtx)
+				return v.button(gtx, &v.promptCancelBtn, cancel, base)
 			})
 		}),
 	)
@@ -1018,12 +1186,7 @@ func (v *viewer) promptContent(gtx layout.Context, req *promptRequest) layout.Di
 							return v.promptDetail(gtx, "Enter the VNC password for this remote desktop.")
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							dims := v.promptEditorWidth(gtx, &v.promptPasswordEditor, "Password", true)
-							if v.promptPasswordEditor.Submit {
-								v.promptPasswordEditor.Submit = false
-								v.submitPrompt(req)
-							}
-							return dims
+							return v.promptEditorWidth(gtx, &v.promptPasswordEditor, "Password", true)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return v.promptButtons(gtx, "Connect", "Connect", "Cancel", &v.promptOKBtn, nil)
@@ -1038,12 +1201,7 @@ func (v *viewer) promptContent(gtx layout.Context, req *promptRequest) layout.Di
 							return v.promptEditorWidth(gtx, &v.promptUserEditor, "Username", false)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							dims := v.promptEditorWidth(gtx, &v.promptPasswordEditor, "Password", true)
-							if v.promptPasswordEditor.Submit {
-								v.promptPasswordEditor.Submit = false
-								v.submitPrompt(req)
-							}
-							return dims
+							return v.promptEditorWidth(gtx, &v.promptPasswordEditor, "Password", true)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return v.promptButtons(gtx, "Connect", "Connect", "Cancel", &v.promptOKBtn, nil)
@@ -1099,170 +1257,18 @@ func formatFingerprintLines(fingerprint string) string {
 	return builder.String()
 }
 
-func (v *viewer) editorBox(gtx layout.Context, e *widget.Editor, hint string, width unit.Dp, password bool) layout.Dimensions {
-	if password {
-		e.Mask = '•'
-	}
-	return layout.Stack{}.Layout(gtx,
-		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				style := material.Editor(v.theme, e, hint)
-				style.TextSize = unit.Sp(12)
-				style.Color = color.NRGBA{R: 235, G: 239, B: 244, A: 255}
-				style.HintColor = color.NRGBA{R: 120, G: 130, B: 145, A: 255}
-				return style.Layout(gtx)
-			})
-		}),
-	)
-}
-
-func (v *viewer) layoutControls(gtx layout.Context, connected bool) layout.Dimensions {
-	return layout.Inset{Left: 10, Right: 10, Top: 8, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical, Spacing: layout.SpaceEnd}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEnd}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							label := material.Label(v.theme, unit.Sp(11), "GoVNC")
-							label.Color = color.NRGBA{R: 103, G: 232, B: 249, A: 255}
-							return label.Layout(gtx)
-						})
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return v.editorBox(gtx, &v.hostEditor, "Host / IP (or host:port)", 320, false)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Max.X = gtx.Dp(unit.Dp(70))
-						return v.editorBox(gtx, &v.portEditor, "5900", 70, false)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Max.X = gtx.Dp(unit.Dp(90))
-						return v.editorBox(gtx, &v.userEditor, "Username", 90, false)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Max.X = gtx.Dp(unit.Dp(110))
-						return v.editorBox(gtx, &v.passwordEditor, "Password", 110, true)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return material.Button(v.theme, &v.connectBtn, "Connect").Layout(gtx)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return material.Button(v.theme, &v.disconnectBtn, "Disconnect").Layout(gtx)
-						})
-					}),
-				)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				v.mu.Lock()
-				fit := v.fitMode
-				viewOnly := v.viewOnly
-				clip := v.clipboardMode
-				fullScreen := v.fullScreen
-				autoHide := v.autoHideToolbar
-				v.mu.Unlock()
-				fitLabel := "View: Fit"
-				if !fit {
-					fitLabel = "View: 1:1"
-				}
-				viewLabel := "View only: off"
-				if viewOnly {
-					viewLabel = "View only: on"
-				}
-				fullLabel := "Full screen"
-				if fullScreen {
-					fullLabel = "Windowed"
-				}
-				autoHideLabel := "Auto-hide: on"
-				if !autoHide {
-					autoHideLabel = "Auto-hide: off"
-				}
-				return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceEnd}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return material.Button(v.theme, &v.fitBtn, fitLabel).Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return material.Button(v.theme, &v.viewOnlyBtn, viewLabel).Layout(gtx)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return material.Button(v.theme, &v.clipboardBtn, "Clipboard: "+clip).Layout(gtx)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return material.Button(v.theme, &v.sendClipBtn, "Send clipboard").Layout(gtx)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return material.Button(v.theme, &v.fullScreenBtn, fullLabel).Layout(gtx)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return material.Button(v.theme, &v.screenshotBtn, "Screenshot").Layout(gtx)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return material.Button(v.theme, &v.sendKeysBtn, "Send keys").Layout(gtx)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return material.Button(v.theme, &v.autoHideBtn, autoHideLabel).Layout(gtx)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						label := "F11 toggles full screen"
-						if !connected {
-							label = "Not connected"
-						}
-						style := material.Label(v.theme, unit.Sp(11), label)
-						style.Color = color.NRGBA{R: 120, G: 132, B: 150, A: 255}
-						return layout.Inset{Left: unit.Dp(10), Top: unit.Dp(10)}.Layout(gtx, style.Layout)
-					}),
-				)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !v.sendKeysOpen {
-					return layout.Dimensions{}
-				}
-				children := make([]layout.FlexChild, 0, len(sendKeyShortcuts)+1)
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					style := material.Label(v.theme, unit.Sp(11), "Send key combination:")
-					style.Color = color.NRGBA{R: 148, G: 163, B: 184, A: 255}
-					return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, style.Layout)
-				}))
-				for i, shortcut := range sendKeyShortcuts {
-					i, shortcut := i, shortcut
-					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(6), Top: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return material.Button(v.theme, &v.shortcutBtns[i], shortcut.Label).Layout(gtx)
-						})
-					}))
-				}
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
-			}),
-		)
-	})
-}
-
 func (v *viewer) layoutCanvas(gtx layout.Context, frame *image.RGBA, frameVersion uint64, connected bool) layout.Dimensions {
-	// Declare input area.
-	event.Op(gtx.Ops, &v.canvasTag)
+	// Clip first so the canvas input area does not cover the toolbar or status
+	// bar. event.Op must be emitted inside the active clip region.
 	defer clip.Rect(image.Rectangle{Max: gtx.Constraints.Max}).Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, &v.canvasTag)
 
 	for {
 		e, ok := gtx.Event(
-			pointer.Filter{Target: &v.canvasTag, Kinds: pointer.Press | pointer.Release | pointer.Move | pointer.Drag | pointer.Scroll | pointer.Enter | pointer.Leave},
+			pointer.Filter{Target: &v.canvasTag, Kinds: pointer.Press | pointer.Release | pointer.Move | pointer.Drag | pointer.Scroll | pointer.Enter | pointer.Leave | pointer.Cancel},
 			key.FocusFilter{Target: &v.canvasTag},
-			key.Filter{Focus: &v.canvasTag},
+			key.Filter{Focus: &v.canvasTag, Name: key.NameTab, Optional: allModifiers},
+			key.Filter{Focus: &v.canvasTag, Optional: allModifiers},
 		)
 		if !ok {
 			break
@@ -1271,12 +1277,54 @@ func (v *viewer) layoutCanvas(gtx layout.Context, frame *image.RGBA, frameVersio
 	}
 
 	// Paint background.
-	paint.Fill(gtx.Ops, color.NRGBA{R: 8, G: 10, B: 13, A: 255})
+	paint.Fill(gtx.Ops, uiCanvasBg)
 	if frame == nil || frame.Bounds().Empty() {
-		label := material.Label(v.theme, unit.Sp(16), "Enter a host or open a govnc:// link to connect")
-		label.Color = color.NRGBA{R: 148, G: 163, B: 184, A: 255}
-		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return label.Layout(gtx)
+		v.mu.Lock()
+		status := v.statusText
+		errText := v.errorText
+		connecting := v.connecting
+		v.mu.Unlock()
+		title := "GoVNC"
+		subtitle := "Enter a host and port above, then click Connect."
+		switch {
+		case connected:
+			title = "Connected"
+			subtitle = "Waiting for the first frame…"
+			if errText != "" {
+				title = "Connection failed"
+				subtitle = errText
+			}
+		case connecting:
+			title = "Connecting…"
+			subtitle = status
+			if errText != "" {
+				subtitle = errText
+			}
+		case errText != "":
+			title = "Connection failed"
+			subtitle = errText
+		}
+		width := min(max(0, gtx.Constraints.Max.X-gtx.Dp(unit.Dp(32))), gtx.Dp(unit.Dp(620)))
+		full := gtx
+		full.Constraints.Min = full.Constraints.Max
+		return layout.Center.Layout(full, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = width
+			gtx.Constraints.Max.X = width
+			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Label(v.theme, unit.Sp(26), title)
+					lbl.Color = uiBrand
+					lbl.Font.Weight = font.Bold
+					lbl.Alignment = text.Middle
+					return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, lbl.Layout)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Label(v.theme, unit.Sp(13), subtitle)
+					lbl.Color = uiTextSoft
+					lbl.Alignment = text.Middle
+					return lbl.Layout(gtx)
+				}),
+			)
 		})
 	}
 	frameW, frameH := float32(frame.Bounds().Dx()), float32(frame.Bounds().Dy())
@@ -1343,13 +1391,24 @@ func (v *viewer) handleCanvasEvent(gtx layout.Context, e event.Event) {
 	if v.promptReq != nil {
 		return
 	}
+	if v.aboutOpen {
+		if ke, ok := e.(key.Event); ok {
+			v.handleKey(ke)
+		}
+		return
+	}
 	switch ev := e.(type) {
+	case key.FocusEvent:
+		if !ev.Focus {
+			v.releasePressedKeys()
+		}
 	case pointer.Event:
 		switch ev.Kind {
+		case pointer.Cancel:
+			v.releasePointerState()
+			return
 		case pointer.Leave:
-			v.mu.Lock()
-			v.pointerInside = false
-			v.mu.Unlock()
+			v.releasePointerState()
 			return
 		case pointer.Enter:
 			v.recordPointer(ev.Position, true)
@@ -1361,15 +1420,18 @@ func (v *viewer) handleCanvasEvent(gtx layout.Context, e event.Event) {
 			gtx.Execute(key.FocusCmd{Tag: &v.canvasTag})
 		}
 		if ev.Kind == pointer.Scroll {
-			mask := v.pointerMask
+			v.mu.Lock()
+			current := v.pointerMask
+			v.mu.Unlock()
+			mask := current
 			if ev.Scroll.Y > 0 {
 				mask |= 8 // wheel up (RFB button 4)
 			} else if ev.Scroll.Y < 0 {
 				mask |= 16 // wheel down (RFB button 5)
 			}
 			v.sendPointer(mask, ev.Position)
-			if mask != v.pointerMask {
-				v.sendPointer(v.pointerMask, ev.Position)
+			if mask != current {
+				v.sendPointer(current, ev.Position)
 			}
 			return
 		}
@@ -1383,10 +1445,41 @@ func (v *viewer) handleCanvasEvent(gtx layout.Context, e event.Event) {
 		if ev.Buttons.Contain(pointer.ButtonTertiary) {
 			mask |= 2
 		}
+		v.mu.Lock()
 		v.pointerMask = mask
+		v.mu.Unlock()
 		v.sendPointer(mask, ev.Position)
 	case key.Event:
 		v.handleKey(ev)
+	}
+}
+
+func (v *viewer) releasePointerState() {
+	v.mu.Lock()
+	mask := v.pointerMask
+	pos := v.pointerPos
+	v.pointerMask = 0
+	v.pointerInside = false
+	v.mu.Unlock()
+	if mask != 0 {
+		v.sendPointer(0, pos)
+	}
+}
+
+func (v *viewer) releasePressedKeys() {
+	v.mu.Lock()
+	client := v.client
+	keys := make([]uint32, 0, len(v.pressedKeys))
+	for keysym := range v.pressedKeys {
+		keys = append(keys, keysym)
+	}
+	v.pressedKeys = map[uint32]bool{}
+	v.mu.Unlock()
+	if client == nil {
+		return
+	}
+	for _, keysym := range keys {
+		_ = client.SendKeyEvent(keysym, false)
 	}
 }
 
@@ -1418,21 +1511,48 @@ func (v *viewer) sendPointer(mask byte, pos f32.Point) {
 }
 
 func (v *viewer) handleKey(ev key.Event) {
-	if ev.Name == key.NameF11 {
-		if ev.State == key.Press {
-			v.toggleFullscreen()
+	if v.aboutOpen {
+		if ev.State == key.Press && (ev.Name == key.NameEscape || ev.Name == key.NameReturn || ev.Name == key.NameEnter) {
+			v.aboutOpen = false
 		}
+		return
+	}
+	if v.toolsMenuOpen {
+		if ev.State == key.Press && ev.Name == key.NameEscape {
+			v.toolsMenuOpen = false
+			v.sendKeysMenuOpen = false
+		}
+		return
+	}
+	if ev.Name == key.NameF11 && ev.Modifiers&(key.ModCtrl|key.ModAlt|key.ModSuper) == 0 {
+		if ev.State == key.Press {
+			now := time.Now()
+			if v.lastFullscreenKey.IsZero() || now.Sub(v.lastFullscreenKey) > 250*time.Millisecond {
+				v.lastFullscreenKey = now
+				v.toggleFullscreen()
+			}
+		}
+		return
+	}
+	keysym, ok := translateKeyEvent(ev, runtime.GOOS)
+	if !ok {
 		return
 	}
 	v.mu.Lock()
 	viewOnly := v.viewOnly
 	client := v.client
-	v.mu.Unlock()
-	if viewOnly || client == nil {
-		return
+	send := false
+	if client != nil && !viewOnly {
+		if ev.State == key.Press {
+			v.pressedKeys[keysym] = true
+			send = true
+		} else if v.pressedKeys[keysym] {
+			delete(v.pressedKeys, keysym)
+			send = true
+		}
 	}
-	keysym, ok := keyNameToKeysym(ev.Name)
-	if !ok {
+	v.mu.Unlock()
+	if !send || client == nil {
 		return
 	}
 	_ = client.SendKeyEvent(keysym, ev.State == key.Press)
@@ -1486,6 +1606,21 @@ func (v *viewer) handleLocalClipboard(ev transfer.DataEvent) {
 }
 
 func keyNameToKeysym(name key.Name) (uint32, bool) {
+	if keysym, ok := specialKeyNameToKeysym(name); ok {
+		return keysym, true
+	}
+	runes := []rune(string(name))
+	if len(runes) == 1 {
+		r := runes[0]
+		if r == '\n' || r == '\r' {
+			return 0xFF0D, true
+		}
+		return uint32(r), true
+	}
+	return 0, false
+}
+
+func specialKeyNameToKeysym(name key.Name) (uint32, bool) {
 	switch name {
 	case key.NameLeftArrow:
 		return 0xFF51, true
@@ -1549,14 +1684,6 @@ func keyNameToKeysym(name key.Name) (uint32, bool) {
 		return 0xFFC8, true
 	case key.NameF12:
 		return 0xFFC9, true
-	}
-	runes := []rune(string(name))
-	if len(runes) == 1 {
-		r := runes[0]
-		if r == '\n' || r == '\r' {
-			return 0xFF0D, true
-		}
-		return uint32(r), true
 	}
 	return 0, false
 }

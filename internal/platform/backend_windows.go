@@ -29,8 +29,9 @@ const (
 	inputMouse    = 0
 	inputKeyboard = 1
 
-	keyEventfKeyUp   = 0x0002
-	keyEventfUnicode = 0x0004
+	keyEventfKeyUp       = 0x0002
+	keyEventfUnicode     = 0x0004
+	keyEventfExtendedKey = 0x0001
 
 	mouseEventfMove       = 0x0001
 	mouseEventfLeftDown   = 0x0002
@@ -56,6 +57,9 @@ var (
 	procSetProcessDPIAware = user32.NewProc("SetProcessDPIAware")
 	procSetProcessDPICtx   = user32.NewProc("SetProcessDpiAwarenessContext")
 	procSendInput          = user32.NewProc("SendInput")
+	procMapVirtualKeyW     = user32.NewProc("MapVirtualKeyW")
+	procVkKeyScanExW       = user32.NewProc("VkKeyScanExW")
+	procGetKeyboardLayout  = user32.NewProc("GetKeyboardLayout")
 	procOpenClipboard      = user32.NewProc("OpenClipboard")
 	procCloseClipboard     = user32.NewProc("CloseClipboard")
 	procEmptyClipboard     = user32.NewProc("EmptyClipboard")
@@ -122,6 +126,25 @@ type input struct {
 	Mi   mouseInput
 }
 
+type heldKeyKind uint8
+
+const (
+	heldKeyUnicode heldKeyKind = iota
+	heldKeyVirtual
+	heldKeyShortcut
+)
+
+type heldKey struct {
+	kind      heldKeyKind
+	vk        uint16
+	extended  bool
+	units     []uint16
+	autoShift bool
+	autoCtrl  bool
+	autoAlt   bool
+	autoSuper bool
+}
+
 type windowsBackend struct {
 	mu               sync.Mutex
 	clipboardMu      sync.Mutex
@@ -130,6 +153,7 @@ type windowsBackend struct {
 	pointerMask      byte
 	secureDesktop    bool
 	modifiers        map[uint16]bool
+	heldKeys         map[uint32]heldKey
 	sasEvent         string
 	suppressDeleteUp bool
 	cursorKey        uintptr
@@ -187,6 +211,7 @@ func Open() (Backend, error) {
 		width:     int(width),
 		height:    int(height),
 		modifiers: map[uint16]bool{},
+		heldKeys:  map[uint32]heldKey{},
 		sasEvent:  strings.TrimSpace(os.Getenv("GOVNC_SAS_EVENT")),
 	}, nil
 }
@@ -476,63 +501,117 @@ func (b *windowsBackend) sendInput(in input) error {
 	return nil
 }
 
-func virtualKeyForKeysym(keysym uint32) (uint16, bool) {
+func specialKeyForKeysym(keysym uint32) (uint16, bool, bool) {
 	switch keysym {
 	case 0xFF08:
-		return 0x08, true
+		return 0x08, false, true // BackSpace
 	case 0xFF09:
-		return 0x09, true
+		return 0x09, false, true // Tab
 	case 0xFF0D:
-		return 0x0D, true
+		return 0x0D, false, true // Return
 	case 0xFF13:
-		return 0x13, true
+		return 0x13, false, true // Pause
 	case 0xFF14:
-		return 0x14, true
+		return 0x91, false, true // Scroll_Lock
 	case 0xFF1B:
-		return 0x1B, true
+		return 0x1B, false, true // Escape
 	case 0xFF50:
-		return 0x24, true
+		return 0x24, true, true // Home
 	case 0xFF51:
-		return 0x25, true
+		return 0x25, true, true // Left
 	case 0xFF52:
-		return 0x26, true
+		return 0x26, true, true // Up
 	case 0xFF53:
-		return 0x27, true
+		return 0x27, true, true // Right
 	case 0xFF54:
-		return 0x28, true
+		return 0x28, true, true // Down
 	case 0xFF55:
-		return 0x21, true
+		return 0x21, true, true // Page_Up
 	case 0xFF56:
-		return 0x22, true
+		return 0x22, true, true // Page_Down
 	case 0xFF57:
-		return 0x23, true
+		return 0x23, true, true // End
 	case 0xFF61:
-		return 0x2C, true
+		return 0x2C, true, true // Print
 	case 0xFF63:
-		return 0x2D, true
+		return 0x2D, true, true // Insert
 	case 0xFF67:
-		return 0x5D, true
+		return 0x5D, true, true // Menu
+	case 0xFF6A:
+		return 0x2F, false, true // Help
 	case 0xFF7F:
-		return 0x90, true
+		return 0x90, false, true // Num_Lock
 	case 0xFF8D:
-		return 0x0D, true
+		return 0x0D, true, true // KP_Enter
+	case 0xFFAA:
+		return 0x6A, false, true // KP_Multiply
+	case 0xFFAB:
+		return 0x6B, false, true // KP_Add
+	case 0xFFAC:
+		return 0x6C, false, true // KP_Separator
+	case 0xFFAD:
+		return 0x6D, false, true // KP_Subtract
+	case 0xFFAE:
+		return 0x6E, false, true // KP_Decimal
+	case 0xFFAF:
+		return 0x6F, true, true // KP_Divide
 	case 0xFFFF:
-		return 0x2E, true
-	case 0xFFE1, 0xFFE2:
-		return 0xA0, true
-	case 0xFFE3, 0xFFE4:
-		return 0xA2, true
-	case 0xFFE7, 0xFFE8:
-		return 0x5B, true
-	case 0xFFE9, 0xFFEA:
-		return 0xA4, true
-	case 0xFFEB, 0xFFEC:
-		return 0x5B, true
+		return 0x2E, true, true // Delete
+	case 0xFFE1:
+		return 0x10, false, true // Shift_L
+	case 0xFFE2:
+		return 0xA1, false, true // Shift_R
+	case 0xFFE3:
+		return 0x11, false, true // Control_L
+	case 0xFFE4:
+		return 0xA3, true, true // Control_R
+	case 0xFFE5:
+		return 0x14, false, true // Caps_Lock
+	case 0xFFE7:
+		return 0x5B, true, true // Meta_L
+	case 0xFFE8:
+		return 0x5C, true, true // Meta_R
+	case 0xFFE9:
+		return 0x12, false, true // Alt_L
+	case 0xFFEA:
+		return 0xA5, true, true // Alt_R
+	case 0xFFEB:
+		return 0x5B, true, true // Super_L
+	case 0xFFEC:
+		return 0x5C, true, true // Super_R
 	}
-	if keysym >= 0xFFBE && keysym <= 0xFFC9 {
-		return uint16(0x70 + (keysym - 0xFFBE)), true
+	if keysym >= 0xFFB0 && keysym <= 0xFFB9 { // KP_0 .. KP_9
+		return uint16(0x60 + (keysym - 0xFFB0)), false, true
 	}
-	return 0, false
+	if keysym >= 0xFFBE && keysym <= 0xFFD7 { // F1 .. F24
+		return uint16(0x70 + (keysym - 0xFFBE)), false, true
+	}
+	return 0, false, false
+}
+
+// keysymToUTF16 converts printable and Unicode keysyms into the UTF-16 code
+// units expected by KEYEVENTF_UNICODE. Characters outside Latin-1 use the
+// X11 0x01000000 | codepoint convention.
+func keysymToUTF16(keysym uint32) ([]uint16, bool) {
+	var r rune
+	switch {
+	case keysym >= 0x01000000 && keysym <= 0x0110FFFF:
+		r = rune(keysym - 0x01000000)
+		if r > 0x10FFFF || (r >= 0xD800 && r <= 0xDFFF) {
+			return nil, false
+		}
+	case keysym >= 0x80 && keysym <= 0xFF:
+		r = rune(keysym)
+	case keysym >= 0x20 && keysym <= 0x7E:
+		r = rune(keysym)
+	default:
+		return nil, false
+	}
+	if r < 0x10000 {
+		return []uint16{uint16(r)}, true
+	}
+	hi, lo := utf16.EncodeRune(r)
+	return []uint16{uint16(hi), uint16(lo)}, true
 }
 
 func isModifierVK(vk uint16) bool {
@@ -543,10 +622,53 @@ func isModifierVK(vk uint16) bool {
 	return false
 }
 
+func isSasModifierVK(vk uint16) bool {
+	switch vk {
+	case 0x11, 0x12, 0xA2, 0xA3, 0xA4, 0xA5:
+		return true
+	}
+	return false
+}
+
+func modifierVKExtended(vk uint16) bool {
+	switch vk {
+	case 0xA3, 0xA5, 0x5B, 0x5C:
+		return true
+	}
+	return false
+}
+
+func (b *windowsBackend) anyModifierDown(vks ...uint16) bool {
+	for _, vk := range vks {
+		if b.modifiers[vk] {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *windowsBackend) shiftDown() bool {
+	return b.anyModifierDown(0x10, 0xA0, 0xA1)
+}
+
+func (b *windowsBackend) ctrlDown() bool {
+	return b.anyModifierDown(0x11, 0xA2, 0xA3)
+}
+
+func (b *windowsBackend) altDown() bool {
+	return b.anyModifierDown(0x12, 0xA4, 0xA5)
+}
+
+func (b *windowsBackend) superDown() bool {
+	return b.anyModifierDown(0x5B, 0x5C)
+}
+
+func (b *windowsBackend) shortcutModifierDown() bool {
+	return b.ctrlDown() || b.altDown() || b.superDown()
+}
+
 func (b *windowsBackend) ctrlAltDown() bool {
-	ctrl := b.modifiers[0x11] || b.modifiers[0xA2] || b.modifiers[0xA3]
-	alt := b.modifiers[0x12] || b.modifiers[0xA4] || b.modifiers[0xA5]
-	return ctrl && alt
+	return b.ctrlDown() && b.altDown()
 }
 
 func (b *windowsBackend) requestSAS() {
@@ -568,16 +690,98 @@ func (b *windowsBackend) requestSAS() {
 	_, _, _ = procSendSAS.Call(0)
 }
 
-func (b *windowsBackend) sendVirtualKey(vk uint16, down bool) {
+func (b *windowsBackend) sendVirtualKey(vk uint16, extended, down bool) {
 	var in input
 	in.Type = inputKeyboard
 	key := (*keyboardInput)(unsafe.Pointer(&in.Mi))
+	scan, _, _ := procMapVirtualKeyW.Call(uintptr(vk), 0)
 	key.WVk = vk
-	key.WScan = vk
-	if !down {
-		key.DwFlags = keyEventfKeyUp
+	key.WScan = uint16(scan)
+	flags := uint32(0)
+	if extended {
+		flags |= keyEventfExtendedKey
 	}
+	if !down {
+		flags |= keyEventfKeyUp
+	}
+	key.DwFlags = flags
 	_ = b.sendInput(in)
+}
+
+func (b *windowsBackend) sendUnicodeUnit(unit uint16, down bool) {
+	var in input
+	in.Type = inputKeyboard
+	key := (*keyboardInput)(unsafe.Pointer(&in.Mi))
+	key.WVk = 0
+	key.WScan = unit
+	flags := uint32(keyEventfUnicode)
+	if !down {
+		flags |= keyEventfKeyUp
+	}
+	key.DwFlags = flags
+	_ = b.sendInput(in)
+}
+
+func (b *windowsBackend) sendUnicodeUnits(units []uint16, down bool) {
+	if down {
+		for _, unit := range units {
+			b.sendUnicodeUnit(unit, true)
+		}
+		return
+	}
+	for i := len(units) - 1; i >= 0; i-- {
+		b.sendUnicodeUnit(units[i], false)
+	}
+}
+
+func (b *windowsBackend) beginShortcutKey(keysym uint32) (heldKey, bool) {
+	ch := uint16(keysym)
+	layout, _, _ := procGetKeyboardLayout.Call(0)
+	raw, _, _ := procVkKeyScanExW.Call(uintptr(ch), layout)
+	scan := int16(uint16(raw))
+	if scan == -1 {
+		return heldKey{}, false
+	}
+	vk := uint16(uint16(scan) & 0xFF)
+	if vk == 0 {
+		return heldKey{}, false
+	}
+	modifiers := byte((uint16(scan) >> 8) & 0xFF)
+	state := heldKey{kind: heldKeyShortcut, vk: vk}
+	if modifiers&1 != 0 && !b.shiftDown() {
+		b.sendVirtualKey(0x10, false, true)
+		state.autoShift = true
+	}
+	if modifiers&2 != 0 && !b.ctrlDown() {
+		b.sendVirtualKey(0x11, false, true)
+		state.autoCtrl = true
+	}
+	if modifiers&4 != 0 && !b.altDown() {
+		b.sendVirtualKey(0x12, false, true)
+		state.autoAlt = true
+	}
+	return state, true
+}
+
+func (b *windowsBackend) releaseHeldKey(keysym uint32, state heldKey) {
+	switch state.kind {
+	case heldKeyShortcut:
+		b.sendVirtualKey(state.vk, state.extended, false)
+		if state.autoAlt && !b.altDown() {
+			b.sendVirtualKey(0x12, false, false)
+		}
+		if state.autoCtrl && !b.ctrlDown() {
+			b.sendVirtualKey(0x11, false, false)
+		}
+		if state.autoShift && !b.shiftDown() {
+			b.sendVirtualKey(0x10, false, false)
+		}
+	case heldKeyVirtual:
+		b.sendVirtualKey(state.vk, state.extended, false)
+	case heldKeyUnicode:
+		b.sendUnicodeUnits(state.units, false)
+	}
+	delete(b.heldKeys, keysym)
 }
 
 func (b *windowsBackend) InjectKey(keysym uint32, down bool) {
@@ -586,55 +790,81 @@ func (b *windowsBackend) InjectKey(keysym uint32, down bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.ensureDesktopLocked()
-	vk, isSpecial := virtualKeyForKeysym(keysym)
-	if isSpecial && keysym == 0xFFFF {
-		if down && b.ctrlAltDown() {
-			// Release any held modifiers before requesting the secure attention
-			// sequence so the local desktop does not keep Ctrl/Alt latched.
-			for held := range b.modifiers {
-				if isModifierVK(held) {
-					b.sendVirtualKey(held, false)
+
+	if vk, extended, isSpecial := specialKeyForKeysym(keysym); isSpecial {
+		if keysym == 0xFFFF {
+			if down && b.ctrlAltDown() {
+				// Release held Ctrl/Alt modifiers before requesting the secure
+				// attention sequence so the local desktop does not keep them latched.
+				for held := range b.modifiers {
+					if isSasModifierVK(held) {
+						b.sendVirtualKey(held, modifierVKExtended(held), false)
+					}
 				}
-			}
-			b.modifiers = map[uint16]bool{}
-			b.suppressDeleteUp = true
-			b.requestSAS()
-			return
-		}
-		if !down && b.suppressDeleteUp {
-			b.suppressDeleteUp = false
-			return
-		}
-	}
-	if isSpecial && isModifierVK(vk) {
-		if down {
-			if b.modifiers[vk] {
+				b.modifiers = map[uint16]bool{}
+				b.suppressDeleteUp = true
+				b.requestSAS()
 				return
 			}
-			b.modifiers[vk] = true
-		} else {
-			if !b.modifiers[vk] {
+			if !down && b.suppressDeleteUp {
+				b.suppressDeleteUp = false
 				return
 			}
-			delete(b.modifiers, vk)
 		}
-	}
-	if !isSpecial {
-		if keysym > 0xFFFF {
-			return
+		if isModifierVK(vk) {
+			if down {
+				if b.modifiers[vk] {
+					return
+				}
+				b.modifiers[vk] = true
+			} else {
+				if !b.modifiers[vk] {
+					return
+				}
+				delete(b.modifiers, vk)
+			}
 		}
-		var in input
-		in.Type = inputKeyboard
-		key := (*keyboardInput)(unsafe.Pointer(&in.Mi))
-		key.WScan = uint16(keysym)
-		key.DwFlags = keyEventfUnicode
-		if !down {
-			key.DwFlags |= keyEventfKeyUp
-		}
-		_ = b.sendInput(in)
+		b.sendVirtualKey(vk, extended, down)
 		return
 	}
-	b.sendVirtualKey(vk, down)
+
+	if !down {
+		if state, ok := b.heldKeys[keysym]; ok {
+			b.releaseHeldKey(keysym, state)
+			return
+		}
+		if units, ok := keysymToUTF16(keysym); ok && !b.shortcutModifierDown() {
+			b.sendUnicodeUnits(units, false)
+		}
+		return
+	}
+
+	if state, exists := b.heldKeys[keysym]; exists {
+		switch state.kind {
+		case heldKeyShortcut:
+			b.sendVirtualKey(state.vk, state.extended, true)
+		case heldKeyVirtual:
+			b.sendVirtualKey(state.vk, state.extended, true)
+		case heldKeyUnicode:
+			b.sendUnicodeUnits(state.units, true)
+		}
+		return
+	}
+
+	if keysym >= 0x20 && keysym <= 0x7E && b.shortcutModifierDown() {
+		if state, ok := b.beginShortcutKey(keysym); ok {
+			b.heldKeys[keysym] = state
+			b.sendVirtualKey(state.vk, state.extended, true)
+			return
+		}
+	}
+
+	units, ok := keysymToUTF16(keysym)
+	if !ok {
+		return
+	}
+	b.heldKeys[keysym] = heldKey{kind: heldKeyUnicode, units: units}
+	b.sendUnicodeUnits(units, true)
 }
 
 func (b *windowsBackend) InjectPointer(mask byte, x, y int) {

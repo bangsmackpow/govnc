@@ -173,6 +173,72 @@ func TestKeyNameToKeysym(t *testing.T) {
 	}
 }
 
+func TestTranslateKeyEvent(t *testing.T) {
+	cases := []struct {
+		name string
+		goos string
+		ev   key.Event
+		want uint32
+		ok   bool
+	}{
+		{"windows letter lower", "windows", key.Event{Name: "A"}, 'a', true},
+		{"windows letter shift", "windows", key.Event{Name: "A", Modifiers: key.ModShift}, 'A', true},
+		{"windows letter ctrl", "windows", key.Event{Name: "A", Modifiers: key.ModCtrl}, 'a', true},
+		{"windows letter ctrl shift", "windows", key.Event{Name: "C", Modifiers: key.ModCtrl | key.ModShift}, 'c', true},
+		{"windows digit plain", "windows", key.Event{Name: "1"}, '1', true},
+		{"windows digit shift", "windows", key.Event{Name: "1", Modifiers: key.ModShift}, '!', true},
+		{"windows digit ctrl shift", "windows", key.Event{Name: "1", Modifiers: key.ModCtrl | key.ModShift}, '1', true},
+		{"windows oem plus plain quirk", "windows", key.Event{Name: "+"}, '=', true},
+		{"windows oem plus shift", "windows", key.Event{Name: "+", Modifiers: key.ModShift}, '+', true},
+		{"windows oem plus ctrl", "windows", key.Event{Name: "+", Modifiers: key.ModCtrl}, '=', true},
+		{"windows oem semicolon shift", "windows", key.Event{Name: ";", Modifiers: key.ModShift}, ':', true},
+		{"windows oem semicolon ctrl", "windows", key.Event{Name: ";", Modifiers: key.ModCtrl}, ';', true},
+		{"windows oem slash shift", "windows", key.Event{Name: "/", Modifiers: key.ModShift}, '?', true},
+		{"linux shifted symbol", "linux", key.Event{Name: "!"}, '!', true},
+		{"linux shifted symbol ctrl shift", "linux", key.Event{Name: "!", Modifiers: key.ModCtrl | key.ModShift}, '1', true},
+		{"linux letter ctrl", "linux", key.Event{Name: "C", Modifiers: key.ModCtrl}, 'c', true},
+		{"latin1 printable", "windows", key.Event{Name: "é"}, 0xE9, true},
+		{"unicode printable", "linux", key.Event{Name: "€"}, 0x010020AC, true},
+		{"space", "windows", key.Event{Name: key.NameSpace}, 0x20, true},
+		{"tab", "windows", key.Event{Name: key.NameTab, Modifiers: key.ModShift}, 0xFF09, true},
+		{"return", "windows", key.Event{Name: key.NameReturn}, 0xFF0D, true},
+		{"f11", "windows", key.Event{Name: key.NameF11}, 0xFFC8, true},
+		{"control key", "windows", key.Event{Name: key.NameCtrl}, 0xFFE3, true},
+		{"unknown", "windows", key.Event{Name: "NoSuchKeyName"}, 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := translateKeyEvent(tc.ev, tc.goos)
+			if got != tc.want || ok != tc.ok {
+				t.Fatalf("translateKeyEvent(%+v, %q) = (0x%X,%v), want (0x%X,%v)", tc.ev, tc.goos, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
+func TestMenuIndicesInRange(t *testing.T) {
+	v := &viewer{}
+	seen := map[int]string{}
+	for _, entry := range v.menuEntries(true, true) {
+		if entry.separator {
+			continue
+		}
+		if entry.index < 0 || entry.index >= menuIndicesCount {
+			t.Fatalf("menu item %q has index %d outside [0,%d)", entry.label, entry.index, menuIndicesCount)
+		}
+		if previous, ok := seen[entry.index]; ok {
+			t.Fatalf("menu items %q and %q share index %d", previous, entry.label, entry.index)
+		}
+		seen[entry.index] = entry.label
+	}
+	if len(seen) != menuIndicesCount {
+		t.Fatalf("menu has %d indexed items, want %d", len(seen), menuIndicesCount)
+	}
+	if len(sendKeyShortcuts) != submenuIndicesCount {
+		t.Fatalf("sendKeyShortcuts has %d entries, want %d", len(sendKeyShortcuts), submenuIndicesCount)
+	}
+}
+
 func TestPreferencesRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "govnc", "preferences.json")
 	defaults := loadPreferences(path)
