@@ -184,6 +184,9 @@ missing X11 `DISPLAY`, or missing macOS Screen Recording/Accessibility permissio
 go test ./...
 go vet ./...
 go build ./cmd/govnc ./cmd/govnc-server
+# Windows release binaries must use the GUI subsystem so no console window appears:
+GOOS=windows GOARCH=amd64 go build -ldflags="-H=windowsgui" -o GoVNC.exe ./cmd/govnc
+GOOS=windows GOARCH=amd64 go build -ldflags="-H=windowsgui" -o GoVNCServer.exe ./cmd/govnc-server
 ```
 
 For local macOS validation against OpenRMM without certificates, run on a Mac:

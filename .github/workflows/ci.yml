@@ -38,6 +38,19 @@ jobs:
         run: go test ./...
       - name: Build
         run: go build ./cmd/govnc ./cmd/govnc-server
+      - name: Build Windows GUI-subsystem binaries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/govnc-gui | Out-Null
+          go build -ldflags="-H=windowsgui" -o build/govnc-gui/GoVNC.exe ./cmd/govnc
+          go build -ldflags="-H=windowsgui" -o build/govnc-gui/GoVNCServer.exe ./cmd/govnc-server
+          foreach ($exe in @("build/govnc-gui/GoVNC.exe", "build/govnc-gui/GoVNCServer.exe")) {
+            $bytes = [IO.File]::ReadAllBytes($exe)
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
+            $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 0x5c)
+            if ($subsystem -ne 2) { throw "$exe must use the Windows GUI subsystem (found $subsystem)" }
+          }
       - name: Build macOS native helper (universal)
         if: runner.os == 'macOS'
         run: |

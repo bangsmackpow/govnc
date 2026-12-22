@@ -47,41 +47,42 @@ const (
 )
 
 var (
-	user32                  = windows.NewLazySystemDLL("user32.dll")
-	gdi32                   = windows.NewLazySystemDLL("gdi32.dll")
-	kernel32                = windows.NewLazySystemDLL("kernel32.dll")
-	procGetDC               = user32.NewProc("GetDC")
-	procReleaseDC           = user32.NewProc("ReleaseDC")
-	procGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
-	procSetProcessDPIAware  = user32.NewProc("SetProcessDPIAware")
-	procSetProcessDPICtx    = user32.NewProc("SetProcessDpiAwarenessContext")
-	procSendInput           = user32.NewProc("SendInput")
-	procOpenClipboard       = user32.NewProc("OpenClipboard")
-	procCloseClipboard      = user32.NewProc("CloseClipboard")
-	procEmptyClipboard      = user32.NewProc("EmptyClipboard")
-	procGetClipboardData    = user32.NewProc("GetClipboardData")
-	procSetClipboardData    = user32.NewProc("SetClipboardData")
-	procCreateCompatibleDC  = gdi32.NewProc("CreateCompatibleDC")
-	procCreateCompatibleBmp = gdi32.NewProc("CreateCompatibleBitmap")
-	procSelectObject        = gdi32.NewProc("SelectObject")
-	procBitBlt              = gdi32.NewProc("BitBlt")
-	procDeleteObject        = gdi32.NewProc("DeleteObject")
-	procDeleteDC            = gdi32.NewProc("DeleteDC")
-	procGetDIBits           = gdi32.NewProc("GetDIBits")
-	procGlobalAlloc         = kernel32.NewProc("GlobalAlloc")
-	procGlobalLock          = kernel32.NewProc("GlobalLock")
-	procGlobalUnlock        = kernel32.NewProc("GlobalUnlock")
-	procGetCursorInfo       = user32.NewProc("GetCursorInfo")
-	procGetIconInfo         = user32.NewProc("GetIconInfo")
-	procGetObjectW          = gdi32.NewProc("GetObjectW")
-	procOpenInputDesktop    = user32.NewProc("OpenInputDesktop")
-	procSetThreadDesktop    = user32.NewProc("SetThreadDesktop")
-	procCloseDesktop        = user32.NewProc("CloseDesktop")
-	procGetUserObjectInfoW  = user32.NewProc("GetUserObjectInformationW")
-	procOpenEventW          = kernel32.NewProc("OpenEventW")
-	procSetEvent            = kernel32.NewProc("SetEvent")
-	procCloseHandle         = kernel32.NewProc("CloseHandle")
-	procSendSAS             = syscall.NewLazyDLL("sas.dll").NewProc("SendSAS")
+	user32                 = windows.NewLazySystemDLL("user32.dll")
+	gdi32                  = windows.NewLazySystemDLL("gdi32.dll")
+	kernel32               = windows.NewLazySystemDLL("kernel32.dll")
+	procGetDC              = user32.NewProc("GetDC")
+	procReleaseDC          = user32.NewProc("ReleaseDC")
+	procGetSystemMetrics   = user32.NewProc("GetSystemMetrics")
+	procSetProcessDPIAware = user32.NewProc("SetProcessDPIAware")
+	procSetProcessDPICtx   = user32.NewProc("SetProcessDpiAwarenessContext")
+	procSendInput          = user32.NewProc("SendInput")
+	procOpenClipboard      = user32.NewProc("OpenClipboard")
+	procCloseClipboard     = user32.NewProc("CloseClipboard")
+	procEmptyClipboard     = user32.NewProc("EmptyClipboard")
+	procGetClipboardData   = user32.NewProc("GetClipboardData")
+	procSetClipboardData   = user32.NewProc("SetClipboardData")
+	procCreateCompatibleDC = gdi32.NewProc("CreateCompatibleDC")
+	procCreateDIBSection   = gdi32.NewProc("CreateDIBSection")
+	procGdiFlush           = gdi32.NewProc("GdiFlush")
+	procSelectObject       = gdi32.NewProc("SelectObject")
+	procBitBlt             = gdi32.NewProc("BitBlt")
+	procDeleteObject       = gdi32.NewProc("DeleteObject")
+	procDeleteDC           = gdi32.NewProc("DeleteDC")
+	procGetDIBits          = gdi32.NewProc("GetDIBits")
+	procGlobalAlloc        = kernel32.NewProc("GlobalAlloc")
+	procGlobalLock         = kernel32.NewProc("GlobalLock")
+	procGlobalUnlock       = kernel32.NewProc("GlobalUnlock")
+	procGetCursorInfo      = user32.NewProc("GetCursorInfo")
+	procGetIconInfo        = user32.NewProc("GetIconInfo")
+	procGetObjectW         = gdi32.NewProc("GetObjectW")
+	procOpenInputDesktop   = user32.NewProc("OpenInputDesktop")
+	procSetThreadDesktop   = user32.NewProc("SetThreadDesktop")
+	procCloseDesktop       = user32.NewProc("CloseDesktop")
+	procGetUserObjectInfoW = user32.NewProc("GetUserObjectInformationW")
+	procOpenEventW         = kernel32.NewProc("OpenEventW")
+	procSetEvent           = kernel32.NewProc("SetEvent")
+	procCloseHandle        = kernel32.NewProc("CloseHandle")
+	procSendSAS            = syscall.NewLazyDLL("sas.dll").NewProc("SendSAS")
 )
 
 type bitmapInfoHeader struct {
@@ -235,38 +236,44 @@ func (b *windowsBackend) Capture() (*image.RGBA, error) {
 		return nil, errors.New("CreateCompatibleDC failed")
 	}
 	defer procDeleteDC.Call(memDC)
-	bitmap, _, _ := procCreateCompatibleBmp.Call(screenDC, uintptr(width), uintptr(height))
-	if bitmap == 0 {
-		return nil, errors.New("CreateCompatibleBitmap failed")
-	}
-	defer procDeleteObject.Call(bitmap)
-	old, _, _ := procSelectObject.Call(memDC, bitmap)
-	if old != 0 {
-		defer procSelectObject.Call(memDC, old)
-	}
-	result, _, callErr := procBitBlt.Call(memDC, 0, 0, uintptr(width), uintptr(height), screenDC, 0, 0, srcCopy|captureBlt)
-	if result == 0 {
-		return nil, fmt.Errorf("BitBlt failed: %v", callErr)
-	}
+	// Capture straight into a top-down 32-bpp DIB section. Calling GetDIBits on
+	// a bitmap that is still selected into a DC is unsupported and fails on
+	// some Windows builds/drivers with "The operation completed successfully";
+	// a DIB section gives us the pixels directly without that extra copy.
 	bmi := bitmapInfoHeader{
 		Size:        uint32(unsafe.Sizeof(bitmapInfoHeader{})),
 		Width:       int32(width),
 		Height:      -int32(height), // top-down
 		Planes:      1,
 		BitCount:    32,
-		Compression: 0,
+		Compression: 0, // BI_RGB
 		SizeImage:   uint32(width * height * 4),
 	}
-	buffer := make([]byte, width*height*4)
-	lines, _, callErr := procGetDIBits.Call(
-		memDC, bitmap, 0, uintptr(height),
-		uintptr(unsafe.Pointer(&buffer[0])),
+	var dibBits unsafe.Pointer
+	bitmap, _, callErr := procCreateDIBSection.Call(
+		screenDC,
 		uintptr(unsafe.Pointer(&bmi)),
 		dibRgbColors,
+		uintptr(unsafe.Pointer(&dibBits)),
+		0,
+		0,
 	)
-	if lines == 0 {
-		return nil, fmt.Errorf("GetDIBits failed: %v", callErr)
+	if bitmap == 0 || dibBits == nil {
+		return nil, fmt.Errorf("CreateDIBSection failed: %v", callErr)
 	}
+	defer procDeleteObject.Call(bitmap)
+	old, _, _ := procSelectObject.Call(memDC, bitmap)
+	if old == 0 || old == ^uintptr(0) {
+		return nil, errors.New("SelectObject failed for capture bitmap")
+	}
+	defer procSelectObject.Call(memDC, old)
+	result, _, callErr := procBitBlt.Call(memDC, 0, 0, uintptr(width), uintptr(height), screenDC, 0, 0, srcCopy|captureBlt)
+	if result == 0 {
+		return nil, fmt.Errorf("BitBlt failed: %v", callErr)
+	}
+	// GDI may batch BitBlt; flush before reading the DIB memory.
+	procGdiFlush.Call()
+	buffer := unsafe.Slice((*byte)(dibBits), width*height*4)
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
 	for i := 0; i+3 < len(buffer); i += 4 {
 		img.Pix[i] = buffer[i+2]

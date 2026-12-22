@@ -45,8 +45,9 @@ lipo -create "$work/govnc-helper-arm64" "$work/govnc-helper-x86_64" -output "$ou
 chmod +x "$out/govnc-helper-darwin-universal"
 
 echo "Cross-building Windows compatibility binaries..."
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o "$out/GoVNC.exe" ./cmd/govnc
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o "$out/GoVNCServer.exe" ./cmd/govnc-server
+windows_ldflags="$ldflags -H=windowsgui"
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$windows_ldflags" -o "$out/GoVNC.exe" ./cmd/govnc
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$windows_ldflags" -o "$out/GoVNCServer.exe" ./cmd/govnc-server
 
 echo "Assembling ad-hoc signed app bundles..."
 app="$work/GoVNC.app"

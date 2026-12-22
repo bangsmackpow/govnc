@@ -41,9 +41,15 @@ jobs:
         run: |
           $version = "${{ steps.version.outputs.version }}"
           New-Item -ItemType Directory -Force dist/windows | Out-Null
-          $ldflags = "-s -w -X github.com/bangsmackpow/govnc/internal/buildinfo.Version=$version"
+          $ldflags = "-s -w -H=windowsgui -X github.com/bangsmackpow/govnc/internal/buildinfo.Version=$version"
           go build -trimpath -ldflags $ldflags -o dist/windows/GoVNC.exe ./cmd/govnc
           go build -trimpath -ldflags $ldflags -o dist/windows/GoVNCServer.exe ./cmd/govnc-server
+          foreach ($exe in @("dist/windows/GoVNC.exe", "dist/windows/GoVNCServer.exe")) {
+            $bytes = [IO.File]::ReadAllBytes($exe)
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
+            $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 0x5c)
+            if ($subsystem -ne 2) { throw "$exe must use the Windows GUI subsystem (found $subsystem)" }
+          }
       - name: Sign Windows executables
         if: ${{ env.WINDOWS_CERTIFICATE_BASE64 != '' }}
         shell: pwsh

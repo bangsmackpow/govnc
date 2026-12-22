@@ -12,6 +12,8 @@ All notable changes to GoVNC are documented here.
 
 ### Fixed
 
+- Windows viewer and headless server release builds now use the GUI subsystem (`-H=windowsgui`) so launching GoVNC no longer leaves a console/command window open for the duration of the session; CI/release verify the PE subsystem, matching legacy 1.3.8's `winexe` behavior.
+- Windows desktop capture now BitBlts into a top-down 32-bpp `CreateDIBSection` and flushes GDI before copying pixels instead of calling `GetDIBits` on a bitmap still selected into its DC. The previous path is unsupported and failed on some Windows builds with `capture unavailable: GetDIBits failed: The operation completed successfully.`
 - RFB server now treats the incremental flag as authoritative on every `FramebufferUpdateRequest` and always sends the initial full frame even if an incremental request supersedes it while pseudo-updates (cursor/UTF-8 ack) are being delivered. Previously a pending full flag could cause a full-frame update storm and report stale pixels; added a regression test plus 500-run stress verification.
 - Windows backend pins the goroutine to its OS thread around desktop selection/capture/input so `SetThreadDesktop` follows UAC/Winlogon desktops reliably, and serializes clipboard access between polling and remote writes.
 - macOS helper posts pointer move/drag after button transitions (fixing stray drags and click positioning), fixes the US-layout `&` key mapping, and strips transient wheel bits consistently; Linux clipboard commands now time out after 3 seconds instead of blocking a session.
