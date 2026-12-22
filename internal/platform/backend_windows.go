@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -122,6 +123,7 @@ type input struct {
 
 type windowsBackend struct {
 	mu               sync.Mutex
+	clipboardMu      sync.Mutex
 	width            int
 	height           int
 	pointerMask      byte
@@ -215,6 +217,10 @@ func (b *windowsBackend) ensureDesktopLocked() string {
 }
 
 func (b *windowsBackend) Capture() (*image.RGBA, error) {
+	// SetThreadDesktop is per OS thread; keep this goroutine pinned so the
+	// desktop selected below is still active for GDI calls.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.ensureDesktopLocked()
@@ -272,6 +278,8 @@ func (b *windowsBackend) Capture() (*image.RGBA, error) {
 }
 
 func (b *windowsBackend) Cursor() *CursorImage {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.ensureDesktopLocked()
@@ -566,6 +574,8 @@ func (b *windowsBackend) sendVirtualKey(vk uint16, down bool) {
 }
 
 func (b *windowsBackend) InjectKey(keysym uint32, down bool) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.ensureDesktopLocked()
@@ -621,6 +631,8 @@ func (b *windowsBackend) InjectKey(keysym uint32, down bool) {
 }
 
 func (b *windowsBackend) InjectPointer(mask byte, x, y int) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.ensureDesktopLocked()
@@ -685,6 +697,8 @@ func (b *windowsBackend) InjectPointer(mask byte, x, y int) {
 func (b *windowsBackend) sendMouse(in input) { _ = b.sendInput(in) }
 
 func (b *windowsBackend) ReadClipboard() (string, error) {
+	b.clipboardMu.Lock()
+	defer b.clipboardMu.Unlock()
 	if b.IsSecureDesktop() {
 		return "", nil
 	}
@@ -710,6 +724,8 @@ func uintptrPointer(value uintptr) unsafe.Pointer {
 }
 
 func (b *windowsBackend) WriteClipboard(text string) error {
+	b.clipboardMu.Lock()
+	defer b.clipboardMu.Unlock()
 	if b.IsSecureDesktop() {
 		return nil
 	}

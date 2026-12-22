@@ -168,11 +168,10 @@ func rfbPoint(x: Int32, y: Int32) -> CGPoint {
     )
 }
 
-func postMouse(_ type: CGEventType, at point: CGPoint, button: CGMouseButton, mask: UInt8) {
+func postMouse(_ type: CGEventType, at point: CGPoint, button: CGMouseButton) {
     guard let event = CGEvent(mouseEventSource: eventSource, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
     event.flags = modifierFlags
     event.post(tap: .cghidEventTap)
-    _ = mask
 }
 
 func injectPointer(mask: UInt8, x: Int32, y: Int32) {
@@ -180,42 +179,44 @@ func injectPointer(mask: UInt8, x: Int32, y: Int32) {
     let previous = pointerMask
     let current = mask & ~UInt8(24)
     let buttonBits = UInt8(7)
-
-    let dragType: CGEventType
-    let dragButton: CGMouseButton
-    if current & 1 != 0 {
-        dragType = .leftMouseDragged
-        dragButton = .left
-    } else if current & 4 != 0 {
-        dragType = .rightMouseDragged
-        dragButton = .right
-    } else if current & 2 != 0 {
-        dragType = .otherMouseDragged
-        dragButton = .center
-    } else {
-        dragType = .mouseMoved
-        dragButton = .left
-    }
-    postMouse(dragType, at: point, button: dragButton, mask: current)
-
     let previousButtons = previous & buttonBits
-    if (current & 1) != (previousButtons & 1) {
-        postMouse(current & 1 != 0 ? .leftMouseDown : .leftMouseUp, at: point, button: .left, mask: current)
-    }
-    if (current & 2) != (previousButtons & 2) {
-        postMouse(current & 2 != 0 ? .otherMouseDown : .otherMouseUp, at: point, button: .center, mask: current)
-    }
-    if (current & 4) != (previousButtons & 4) {
-        postMouse(current & 4 != 0 ? .rightMouseDown : .rightMouseUp, at: point, button: .right, mask: current)
+    let currentButtons = current & buttonBits
+    let changedButtons = previousButtons ^ currentButtons
+
+    // Post movement/drag only when no button transition is occurring. Down/up
+    // events already carry the new cursor position, and posting a drag before
+    // the initial mouseDown makes macOS see a stray drag at the click point.
+    if currentButtons == 0 && previousButtons == 0 {
+        postMouse(.mouseMoved, at: point, button: .left)
+    } else if currentButtons != 0 && changedButtons == 0 {
+        if currentButtons & 1 != 0 {
+            postMouse(.leftMouseDragged, at: point, button: .left)
+        } else if currentButtons & 4 != 0 {
+            postMouse(.rightMouseDragged, at: point, button: .right)
+        } else {
+            postMouse(.otherMouseDragged, at: point, button: .center)
+        }
     }
 
-    if (mask & 8) != 0 && (previous & 8) == 0 {
+    if changedButtons & 1 != 0 {
+        postMouse(currentButtons & 1 != 0 ? .leftMouseDown : .leftMouseUp, at: point, button: .left)
+    }
+    if changedButtons & 2 != 0 {
+        postMouse(currentButtons & 2 != 0 ? .otherMouseDown : .otherMouseUp, at: point, button: .center)
+    }
+    if changedButtons & 4 != 0 {
+        postMouse(currentButtons & 4 != 0 ? .rightMouseDown : .rightMouseUp, at: point, button: .right)
+    }
+
+    // RFB wheel bits are transient; pointerMask strips them so repeated wheel
+    // events with the same bit still produce a scroll each time.
+    if (mask & 8) != 0 {
         if let scroll = CGEvent(scrollWheelEvent2Source: eventSource, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0) {
             scroll.flags = modifierFlags
             scroll.post(tap: .cghidEventTap)
         }
     }
-    if (mask & 16) != 0 && (previous & 16) == 0 {
+    if (mask & 16) != 0 {
         if let scroll = CGEvent(scrollWheelEvent2Source: eventSource, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0) {
             scroll.flags = modifierFlags
             scroll.post(tap: .cghidEventTap)
@@ -241,7 +242,7 @@ let keyMap: [UInt32: (CGKeyCode, Bool)] = [
     0x20: (49, false), 0x60: (50, false), 0x7F: (51, false), 0x1B: (53, false),
     // Shifted printable symbols.
     0x21: (18, true), 0x40: (19, true), 0x23: (20, true), 0x24: (21, true),
-    0x25: (23, true), 0x5E: (22, true), 0x26: (28, true), 0x2A: (28, true),
+    0x25: (23, true), 0x5E: (22, true), 0x26: (26, true), 0x2A: (28, true),
     0x28: (25, true), 0x29: (29, true), 0x5F: (27, true), 0x2B: (24, true),
     0x7B: (33, true), 0x7D: (30, true), 0x7C: (42, true), 0x3A: (41, true),
     0x22: (39, true), 0x3C: (43, true), 0x3E: (47, true), 0x3F: (44, true),

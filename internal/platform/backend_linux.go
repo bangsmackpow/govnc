@@ -3,7 +3,7 @@
 package platform
 
 import (
-	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xfixes"
@@ -277,19 +278,35 @@ func (b *linuxBackend) InjectPointer(mask byte, x, y int) {
 	b.pointerMask = mask &^ 24
 }
 
+const clipboardCommandTimeout = 3 * time.Second
+
+func runClipboardOutput(path string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), clipboardCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Env = os.Environ()
+	return cmd.Output()
+}
+
+func runClipboardInput(path, text string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), clipboardCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Stdin = strings.NewReader(text)
+	cmd.Env = os.Environ()
+	return cmd.Run()
+}
+
 func (b *linuxBackend) ReadClipboard() (string, error) {
 	if path, err := exec.LookPath("xclip"); err == nil {
-		cmd := exec.Command(path, "-selection", "clipboard", "-o")
-		cmd.Env = os.Environ()
-		out, err := cmd.Output()
+		out, err := runClipboardOutput(path, "-selection", "clipboard", "-o")
 		if err != nil {
 			return "", nil
 		}
 		return string(out), nil
 	}
 	if path, err := exec.LookPath("xsel"); err == nil {
-		cmd := exec.Command(path, "--clipboard", "--output")
-		out, err := cmd.Output()
+		out, err := runClipboardOutput(path, "--clipboard", "--output")
 		if err != nil {
 			return "", nil
 		}
@@ -300,16 +317,10 @@ func (b *linuxBackend) ReadClipboard() (string, error) {
 
 func (b *linuxBackend) WriteClipboard(text string) error {
 	if path, err := exec.LookPath("xclip"); err == nil {
-		cmd := exec.Command(path, "-selection", "clipboard", "-i")
-		cmd.Stdin = bytes.NewBufferString(text)
-		cmd.Env = os.Environ()
-		return cmd.Run()
+		return runClipboardInput(path, text, "-selection", "clipboard", "-i")
 	}
 	if path, err := exec.LookPath("xsel"); err == nil {
-		cmd := exec.Command(path, "--clipboard", "--input")
-		cmd.Stdin = bytes.NewBufferString(text)
-		cmd.Env = os.Environ()
-		return cmd.Run()
+		return runClipboardInput(path, text, "--clipboard", "--input")
 	}
 	return errors.New("xclip or xsel is required for X11 clipboard sync")
 }
