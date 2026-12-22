@@ -186,6 +186,16 @@ go vet ./...
 go build ./cmd/govnc ./cmd/govnc-server
 ```
 
+For local macOS validation against OpenRMM without certificates, run on a Mac:
+
+```bash
+scripts/build-local-macos-release.sh 2.0.0-dev
+```
+
+This builds an ad-hoc signed macOS release directory (universal viewer/server/helper, `GoVNC.app`,
+`OpenRMMRemote.app`, zips/packages, Windows compatibility binaries, and `govnc-release-manifest.json`) for
+staging with `pnpm stage:govnc` using `GOVNC_RELEASE_DIR`/`GOVNC_RELEASE_VERSION`. It is for local testing only.
+
 Linux viewer builds require cgo and Gio headers:
 
 ```bash
