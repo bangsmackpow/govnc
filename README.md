@@ -271,19 +271,24 @@ staging. `SHA256SUMS` uses the same flat artifact filenames as the published Git
 The release manifest and `SHA256SUMS` are generated after these steps, so they cover signed/stapled artifacts.
 macOS TCC grants should be validated against the final signed bundle identity before broad rollout.
 
-**Verification evidence (2026-12-21):**
+**Verification evidence (2026-12-22):**
 
 - Local Windows: `go test ./...`, `go vet ./...`, live Windows desktop smoke
   (`GOVNC_WINDOWS_DESKTOP_TEST=1`: capture 1536x960, clipboard round-trip), Go-client compatibility tests against
   the legacy C# `GoVncMockServer.exe` for None/VNC/VeNCrypt X509Vnc/X509Plain/X509None and certificate rejection,
-  and legacy C# `GoVNC.exe` connecting to the Go server via pinned TLS.
+  and legacy C# `GoVNC.exe` connecting to the Go server via pinned TLS. OpenRMM `pnpm e2e` passed against a local
+  GoVNC `2.0.0-dev` server through the agent and `RemoteSession` relay: ZRLE frame decode, cursor pseudo-encoding,
+  UTF-8 clipboard both ways, and pointer injection (which found and fixed missing DPI awareness for scaled displays).
 - Local WSL Ubuntu: `go vet ./...`, `go test ./...`, native Linux viewer and server builds, and the Xvfb
   integration test repeated 20 times without failure.
 - CI run on `0775804`: Ubuntu, Windows, macOS, Linux arm64 and legacy Windows all passed, including the macOS
-  helper/universal build step.
-- Release workflow dry run (`workflow_dispatch`, run `50909938091` on `main`): Windows EXE/MSI, Linux amd64 and
-  arm64 binaries/packages, macOS universal viewer and `OpenRMMRemote.app` zips/pkgs, and the release
-  manifest/checksums all built successfully. No tag or GitHub Release was published.
+  helper/universal build step. Subsequent CI runs moved macOS to `macos-15-intel` to avoid the constrained ARM64
+  runner queue while still cross-building universal binaries.
+- Release workflow dry run (`workflow_dispatch`, run `50909938091` on `main`) and versioned dry run
+  (`workflow_dispatch`, run `51106031207` on `fce2be0`, `version=2.0.0-dev`): Windows EXE/MSI, Linux amd64 and
+  arm64 binaries/packages, macOS universal viewer and `OpenRMMRemote.app` zips/pkgs, release manifest/checksums,
+  and the flat `govnc-release-2.0.0-dev` download bundle all built successfully. No tag or GitHub Release was
+  published; OpenRMM staged and verified all five platform entries and 7 viewer downloads from that bundle.
 
 **Verification limitations:** the Swift helper is compiled and packaged in macOS CI but ScreenCaptureKit/CGEvent/
 NSPasteboard and the TCC permission flow still require a manual check on a real Mac or macOS VM; UAC/lock-screen/

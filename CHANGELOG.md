@@ -26,6 +26,7 @@ All notable changes to GoVNC are documented here.
 - Local WSL Ubuntu: `go vet ./...`, `go test ./...`, native Gio viewer/server builds, and the Xvfb integration test passed 20 consecutive runs.
 - CI on `0775804`: Ubuntu, Windows, macOS (`macos-15`), native `ubuntu-24.04-arm`, and legacy Windows jobs passed; macOS compiled the universal Swift helper and verified universal Go binary builds.
 - Release workflow dry run (`workflow_dispatch`, run `50909938091`): Windows EXE/MSI, Linux amd64/arm64 binaries and `.deb`/`.rpm`, macOS universal `GoVNC.app`/`OpenRMMRemote.app` zips/pkgs, and release manifest/checksums built successfully (no release published).
+- Versioned release workflow dry run (`workflow_dispatch`, run `51106031207`, `version=2.0.0-dev`, `macos-15-intel` runner): flat `govnc-release-2.0.0-dev` bundle built with all five platform entries and verified through OpenRMM staging/`verify:release` (17 artifacts, 7 viewer downloads).
 
 ### Known limitations (Milestone 1)
 
