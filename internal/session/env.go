@@ -3,6 +3,7 @@
 package session
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -13,28 +14,33 @@ import (
 )
 
 const (
-	EnvRelayURL        = "GOVNC_RELAY_URL"
-	EnvRelayAuth       = "GOVNC_RELAY_AUTH"
-	EnvSessionID       = "GOVNC_SESSION_ID"
-	EnvMaxSeconds      = "GOVNC_MAX_SECONDS"
-	EnvLog             = "GOVNC_LOG"
-	EnvFingerprintFile = "GOVNC_TLS_FINGERPRINT_FILE"
-	EnvSASEvent        = "GOVNC_SAS_EVENT"
-	EnvPIDFile         = "GOVNC_PID_FILE"
+	EnvRelayURL         = "GOVNC_RELAY_URL"
+	EnvRelayAuth        = "GOVNC_RELAY_AUTH"
+	EnvSessionID        = "GOVNC_SESSION_ID"
+	EnvMaxSeconds       = "GOVNC_MAX_SECONDS"
+	EnvLog              = "GOVNC_LOG"
+	EnvFingerprintFile  = "GOVNC_TLS_FINGERPRINT_FILE"
+	EnvSASEvent         = "GOVNC_SAS_EVENT"
+	EnvPIDFile          = "GOVNC_PID_FILE"
+	EnvBrowserKey       = "GOVNC_BROWSER_KEY"
+	EnvCapabilitiesFile = "GOVNC_CAPABILITIES_FILE"
 
 	DefaultMaxSeconds = 1800
 	MaxSessionSeconds = 3600
+	browserKeyBytes   = 32
 )
 
 // ServerConfig is the server runtime configuration supplied by the agent.
 type ServerConfig struct {
-	Relay           relayuri.RelayTarget
-	SessionID       string
-	MaxSeconds      int
-	LogPath         string
-	FingerprintFile string
-	SASEvent        string
-	PIDFile         string
+	Relay            relayuri.RelayTarget
+	SessionID        string
+	MaxSeconds       int
+	LogPath          string
+	FingerprintFile  string
+	SASEvent         string
+	PIDFile          string
+	BrowserKey       []byte
+	CapabilitiesFile string
 }
 
 // ConfigFromEnv parses and validates the agent-provided environment.
@@ -72,14 +78,25 @@ func ConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 		return ServerConfig{}, errors.New(EnvSessionID + " is required")
 	}
 
+	var browserKey []byte
+	if rawKey := strings.TrimSpace(getenv(EnvBrowserKey)); rawKey != "" {
+		decoded, decodeErr := base64.RawURLEncoding.DecodeString(strings.TrimRight(rawKey, "="))
+		if decodeErr != nil || len(decoded) != browserKeyBytes {
+			return ServerConfig{}, errors.New(EnvBrowserKey + " must be a base64url-encoded 32-byte key")
+		}
+		browserKey = decoded
+	}
+
 	return ServerConfig{
-		Relay:           target,
-		SessionID:       sessionID,
-		MaxSeconds:      maxSeconds,
-		LogPath:         strings.TrimSpace(getenv(EnvLog)),
-		FingerprintFile: strings.TrimSpace(getenv(EnvFingerprintFile)),
-		SASEvent:        strings.TrimSpace(getenv(EnvSASEvent)),
-		PIDFile:         strings.TrimSpace(getenv(EnvPIDFile)),
+		Relay:            target,
+		SessionID:        sessionID,
+		MaxSeconds:       maxSeconds,
+		LogPath:          strings.TrimSpace(getenv(EnvLog)),
+		FingerprintFile:  strings.TrimSpace(getenv(EnvFingerprintFile)),
+		SASEvent:         strings.TrimSpace(getenv(EnvSASEvent)),
+		PIDFile:          strings.TrimSpace(getenv(EnvPIDFile)),
+		BrowserKey:       browserKey,
+		CapabilitiesFile: strings.TrimSpace(getenv(EnvCapabilitiesFile)),
 	}, nil
 }
 

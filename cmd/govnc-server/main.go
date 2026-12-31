@@ -16,11 +16,22 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bangsmackpow/govnc/internal/browserwire"
 	"github.com/bangsmackpow/govnc/internal/buildinfo"
 	"github.com/bangsmackpow/govnc/internal/platform"
 	"github.com/bangsmackpow/govnc/internal/relayws"
 	"github.com/bangsmackpow/govnc/internal/rfb"
 	"github.com/bangsmackpow/govnc/internal/session"
+)
+
+const (
+	// browserProbeTimeout bounds how long a browser-enabled server waits for a
+	// viewer's first byte before assuming a native RFB client (which waits for
+	// the server banner) and starting the native handshake.
+	browserProbeTimeout = 600 * time.Millisecond
+	// browserCapabilitiesJSON is written to GOVNC_CAPABILITIES_FILE so the
+	// OpenRMM agent can advertise supported viewer features to the portal.
+	browserCapabilitiesJSON = "{\"capabilities\":[\"browser-v1\"]}\n"
 )
 
 type sessionLog struct {
@@ -80,6 +91,10 @@ func (s *countingStream) Write(p []byte) (int, error) {
 }
 
 func writeFingerprintFile(path, fingerprint string) error {
+	return writeSessionFile(path, fingerprint)
+}
+
+func writeSessionFile(path, content string) error {
 	if path == "" {
 		return nil
 	}
@@ -89,7 +104,7 @@ func writeFingerprintFile(path, fingerprint string) error {
 		}
 	}
 	temp := path + ".tmp"
-	if err := os.WriteFile(temp, []byte(fingerprint), 0o600); err != nil {
+	if err := os.WriteFile(temp, []byte(content), 0o600); err != nil {
 		return err
 	}
 	_ = os.Remove(path)
@@ -108,8 +123,10 @@ func main() {
 			fmt.Println("Usage: govnc-server [--version|--help] [--session-env <file>]")
 			fmt.Println("Session configuration is supplied by GOVNC_RELAY_URL, GOVNC_RELAY_AUTH,")
 			fmt.Println("GOVNC_SESSION_ID, GOVNC_MAX_SECONDS, GOVNC_LOG, GOVNC_TLS_FINGERPRINT_FILE,")
-			fmt.Println("GOVNC_PID_FILE, and (Windows) GOVNC_SAS_EVENT, or loaded with --session-env")
-			fmt.Println("for the macOS application-bundle launch path.")
+			fmt.Println("GOVNC_PID_FILE, GOVNC_BROWSER_KEY, GOVNC_CAPABILITIES_FILE, and (Windows)")
+			fmt.Println("GOVNC_SAS_EVENT, or loaded with --session-env for the macOS application-bundle")
+			fmt.Println("launch path. When GOVNC_BROWSER_KEY is set, the server also accepts encrypted")
+			fmt.Println("browser-viewer connections on the same relay stream.")
 			return
 		case arg == "--session-env":
 			if index+1 >= len(os.Args) || strings.TrimSpace(os.Args[index+1]) == "" {
@@ -164,6 +181,11 @@ func main() {
 	cert, fingerprint, err := rfb.GenerateEphemeralCertificate()
 	if err != nil {
 		log.fatal(err)
+	}
+	if len(cfg.BrowserKey) > 0 && cfg.CapabilitiesFile != "" {
+		if err := writeSessionFile(cfg.CapabilitiesFile, browserCapabilitiesJSON); err != nil {
+			log.fatal(fmt.Errorf("write capabilities file: %w", err))
+		}
 	}
 	log.write("tls-fingerprint=" + fingerprint)
 	if err := writeFingerprintFile(cfg.FingerprintFile, fingerprint); err != nil {
@@ -220,7 +242,7 @@ func main() {
 		}
 	}()
 
-	err = rfb.Serve(ctx, stream, rfb.ServerOptions{
+	opts := rfb.ServerOptions{
 		DesktopName:     "OpenRMM Remote (" + hostname + ")",
 		MaxSeconds:      cfg.MaxSeconds,
 		Certificate:     cert,
@@ -235,7 +257,26 @@ func main() {
 			clipboardMu.Unlock()
 			_ = backend.WriteClipboard(text)
 		},
-	})
+	}
+
+	// A single relay stream can carry either a native VeNCrypt/TLS RFB viewer
+	// or the encrypted browser transport. Browser viewers send their preamble
+	// immediately; native viewers wait for the server banner, so a short probe
+	// distinguishes the two without altering the native wire protocol.
+	pump := browserwire.NewPump(stream)
+	browserMode := false
+	if len(cfg.BrowserKey) > 0 {
+		if first, ok := pump.PeekFirst(browserProbeTimeout); ok && first == browserwire.Preamble[0] {
+			browserMode = true
+		}
+	}
+	if browserMode {
+		log.write("viewer transport: browser")
+		err = rfb.ServeBrowser(ctx, pump, opts, cfg.BrowserKey)
+	} else {
+		log.write("viewer transport: native")
+		err = rfb.Serve(ctx, pump, opts)
+	}
 	if err != nil {
 		log.fatal(err)
 	}

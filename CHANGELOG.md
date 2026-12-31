@@ -6,6 +6,7 @@ All notable changes to GoVNC are documented here.
 
 ### Added
 
+- Browser viewer transport for `govnc-server`: optional `GOVNC_BROWSER_KEY` (base64url 32-byte session key) and `GOVNC_CAPABILITIES_FILE` enable an AES-256-GCM application-layer protocol on the existing relay stream while keeping the native RFB/VeNCrypt path (auto-detected by a short first-byte probe). Supports Raw/ZRLE frame updates, cursor shapes, clipboard both ways, pointer/keysym input, ping/pong, full-frame refresh, and advertises `browser-v1` capabilities for the agent/portal. Added `internal/browserwire` framing/pump tests and in-process browser protocol integration tests.
 - Release workflow dry runs accept a version input and upload a flat `govnc-release-<version>` download bundle (manifest, `SHA256SUMS`, and all platform artifacts) without publishing a GitHub Release; `SHA256SUMS` now uses flat release asset filenames.
 - Windows backend opts into per-monitor DPI awareness before screen metrics, GDI capture, and `SendInput` so scaled displays use physical-pixel capture/input coordinates; verified through the full OpenRMM Windows E2E remote-session path.
 - Go 2.0 protocol core: `internal/zrle` (incremental DEFLATE + ZRLE tiles), `internal/relayws` (OpenRMM relay WebSocket stream), and `internal/rfb` (RFB client/server, VeNCrypt/TLS pinning, VNC auth, cursor/clipboard/input, Raw/CopyRect/RRE/Hextile/ZRLE).

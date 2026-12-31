@@ -1,6 +1,8 @@
 package session
 
 import (
+	"bytes"
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -86,5 +88,62 @@ func TestConfigFromEnvRejectsBadRelayAndFingerprint(t *testing.T) {
 		EnvSessionID: "rem_1",
 	})); err == nil {
 		t.Fatal("expected invalid fingerprint to fail")
+	}
+}
+
+func TestConfigFromEnvBrowserKeyAndCapabilities(t *testing.T) {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 1)
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(key)
+	cfg, err := ConfigFromEnv(envMap(map[string]string{
+		EnvRelayURL:         "wss://relay.example/ws",
+		EnvRelayAuth:        "token",
+		EnvSessionID:        "rem_1",
+		EnvBrowserKey:       encoded,
+		EnvCapabilitiesFile: "/tmp/session.caps",
+	}))
+	if err != nil {
+		t.Fatalf("ConfigFromEnv: %v", err)
+	}
+	if !bytes.Equal(cfg.BrowserKey, key) {
+		t.Fatalf("BrowserKey = %x, want %x", cfg.BrowserKey, key)
+	}
+	if cfg.CapabilitiesFile != "/tmp/session.caps" {
+		t.Fatalf("CapabilitiesFile = %q", cfg.CapabilitiesFile)
+	}
+	if strings.Contains(cfg.String(), encoded) {
+		t.Fatal("ServerConfig.String must not expose the browser key")
+	}
+
+	// Padded base64url is accepted too; a missing key leaves browser mode off.
+	padded, err := ConfigFromEnv(envMap(map[string]string{
+		EnvRelayURL:   "wss://relay.example/ws",
+		EnvRelayAuth:  "token",
+		EnvSessionID:  "rem_1",
+		EnvBrowserKey: base64.URLEncoding.EncodeToString(key),
+	}))
+	if err != nil || !bytes.Equal(padded.BrowserKey, key) {
+		t.Fatalf("padded key rejected: %v", err)
+	}
+	absent, err := ConfigFromEnv(envMap(map[string]string{
+		EnvRelayURL:  "wss://relay.example/ws",
+		EnvRelayAuth: "token",
+		EnvSessionID: "rem_1",
+	}))
+	if err != nil || absent.BrowserKey != nil {
+		t.Fatalf("absent browser key: %v %v", absent.BrowserKey, err)
+	}
+
+	for _, bad := range []string{"not-base64!!", base64.RawURLEncoding.EncodeToString(make([]byte, 16))} {
+		if _, err := ConfigFromEnv(envMap(map[string]string{
+			EnvRelayURL:   "wss://relay.example/ws",
+			EnvRelayAuth:  "token",
+			EnvSessionID:  "rem_1",
+			EnvBrowserKey: bad,
+		})); err == nil {
+			t.Fatalf("expected invalid browser key %q to fail", bad)
+		}
 	}
 }

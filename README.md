@@ -126,11 +126,42 @@ SIGTERM, or the session lifetime limit.
 | `GOVNC_LOG` | Session log path (default `<temp>/OpenRMM-goVNC.log`). |
 | `GOVNC_TLS_FINGERPRINT_FILE` | Path to atomically write the ephemeral TLS certificate SHA-256 fingerprint. |
 | `GOVNC_SAS_EVENT` | Windows named event signaled for Ctrl+Alt+Del (default `Global\OpenRMM-GoVNC-SAS`). |
+| `GOVNC_BROWSER_KEY` | Optional base64url-encoded 32-byte session key that enables the encrypted browser-viewer transport on the same relay stream. |
+| `GOVNC_CAPABILITIES_FILE` | Optional path where the server atomically writes `{"capabilities":["browser-v1"]}` when browser mode is enabled, so the agent/portal can advertise it. |
 | `GOVNC_DARWIN_HELPER` | macOS optional override path to `govnc-helper` (normally found in `OpenRMMRemote.app`). |
 
 The server runs a capture preflight before connecting to the relay, so unsupported desktops (Linux Wayland,
 missing X11 `DISPLAY`, or missing macOS Screen Recording/Accessibility permissions) fail with a concrete
 `fatal:` reason for agent diagnostics.
+
+### Browser viewer transport (browser mode)
+
+When `GOVNC_BROWSER_KEY` is set, `govnc-server` accepts **both** viewer types on the same relay connection:
+
+- **Native GoVNC viewer:** waits for the server's RFB banner; when no viewer bytes arrive within the 600 ms probe
+  window the server runs the existing RFB 3.8 + VeNCrypt/TLS path unchanged. The only native-visible change is that
+  short startup probe.
+- **Browser viewer:** sends the plaintext preamble `GOVNC-BROWSER 1\n` immediately. The server then switches to
+  length-prefixed AES-256-GCM frames keyed by the 32-byte session key (never sent to the relay). Nonces use a
+  direction lane (`SERV`/`CLNT`) plus a per-direction counter, so replaying or reordering frames fails
+  authentication.
+
+Decrypted browser messages are compact binary frames:
+
+| Direction | Type byte | Message |
+|---|---|---|
+| Server → browser | `0x01` | JSON hello: protocol version, framebuffer size, desktop name, capabilities (`zrle`, `raw`, `cursor`, `clipboard`, `ping`, `requestFull`, `pointer`, `key`, `multiMonitor`). |
+| Server → browser | `0x10` | Frame update: rectangle count, then `x,y,w,h,encoding` rectangles with Raw RGBA or connection-wide ZRLE stream bytes. |
+| Server → browser | `0x11` | Cursor shape: width/height/hotspot plus RGBA pixels (0×0 hides the cursor). |
+| Server → browser | `0x12` / `0x13` / `0x15` | Clipboard UTF-8 text, end reason, pong payload. |
+| Browser → server | `0x02` | JSON client hello with protocol version and accepted encodings (`["zrle","raw"]`). |
+| Browser → server | `0x21` / `0x22` | Pointer (`mask,x,y`; wheel via transient mask bits 8/16) and keysym (`keysym,down`; Ctrl+Alt+Del uses `Ctrl_L`, `Alt_L`, `Delete` keysyms). |
+| Browser → server | `0x23` / `0x24` / `0x25` | Clipboard UTF-8 text, full-frame refresh request, ping. |
+
+Frame wire format: `u32be sealedLength | 12-byte nonce | ciphertext+tag`. The server sends the initial full frame
+and cursor immediately after the client hello, then only changed 64 px tiles, cursor changes, and clipboard updates.
+Input, cursor, clipboard, SAS, and desktop-switch behavior are identical to the native viewer because both paths
+share the same platform backend and `ServerOptions` callbacks.
 
 ### Platform support matrix (Go 2.0)
 
@@ -152,6 +183,9 @@ missing X11 `DISPLAY`, or missing macOS Screen Recording/Accessibility permissio
 - The macOS helper runs as a child process over stdin/stdout, opens no listening port, and injects input only
   through CGEvent/NSPasteboard. Linux and Windows servers likewise connect outbound to the relay only.
 - Windows clipboard sync is paused on non-`Default` desktops; Linux and macOS clipboard sync is plain text only.
+- Browser mode layers AES-256-GCM between the browser and `govnc-server` with a per-session key distributed
+  through the authenticated OpenRMM control channel; the relay only forwards opaque frames. The browser transport
+  does not rely on VeNCrypt/TLS inside the WebSocket stream.
 - Release artifacts are not code-signed yet (see Known limitations), so verify `SHA256SUMS` and the signed
   OpenRMM manifest before deployment.
 
@@ -175,6 +209,8 @@ missing X11 `DISPLAY`, or missing macOS Screen Recording/Accessibility permissio
   mapped to keysyms plus server-side Unicode/keymap fallback; real-host non-US layout validation is still pending.
 - Session diagnostics log the server PID, session config, TLS fingerprint, relay connection, and final bytes
   in/out; OpenRMM retains the latest 30 per-session logs under `<state-dir>/remote/logs`.
+- Browser transport currently exposes a single captured display (`multiMonitor: false`); capture-selection and
+  unattended/consent policy remain future work.
 - Multi-monitor capture selection, endpoint consent, audio and file transfer are out of scope for Milestone 1.
 - OpenRMM production remains on GoVNC 1.3.8 until the promotion gate above is cleared.
 
