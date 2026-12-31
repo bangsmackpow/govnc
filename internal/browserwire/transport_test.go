@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/binary"
-	"errors"
-	"io"
 	"net"
 	"testing"
 	"time"
@@ -154,44 +152,5 @@ func TestConnUsesProvidedStreams(t *testing.T) {
 	}
 	if !bytes.Equal(got, []byte{MsgServerHello, 1, 2, 3}) {
 		t.Fatalf("message = %v", got)
-	}
-}
-
-func TestPumpDetectsFirstByteAfterDelayAndPreservesData(t *testing.T) {
-	local, remote := net.Pipe()
-	defer local.Close()
-	defer remote.Close()
-	pump := NewPump(local)
-	defer pump.Close()
-
-	start := time.Now()
-	if _, ok := pump.PeekFirst(30 * time.Millisecond); ok {
-		t.Fatal("PeekFirst reported data before anything was written")
-	}
-	if time.Since(start) < 20*time.Millisecond {
-		t.Fatal("PeekFirst returned before timeout")
-	}
-
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		_, _ = remote.Write([]byte("GOVNC-BROWSER 1\nrest"))
-	}()
-	first, ok := pump.PeekFirst(time.Second)
-	if !ok || first != 'G' {
-		t.Fatalf("PeekFirst = %q, %v; want G, true", first, ok)
-	}
-	data, err := io.ReadAll(io.LimitReader(pump, int64(len(Preamble)+4)))
-	if err != nil {
-		t.Fatalf("ReadAll: %v", err)
-	}
-	if string(data) != "GOVNC-BROWSER 1\nrest" {
-		t.Fatalf("pumped data = %q", data)
-	}
-	_ = remote.Close()
-	// Drain to EOF.
-	if _, err := pump.Read(make([]byte, 1)); err == nil {
-		t.Fatal("expected EOF after peer close")
-	} else if errors.Is(err, io.ErrClosedPipe) {
-		t.Fatalf("unexpected closed pipe error: %v", err)
 	}
 }

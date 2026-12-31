@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"image"
+	"io"
 	"net"
 	"sync"
 	"testing"
@@ -339,5 +340,93 @@ func TestServeBrowserRawEncodingFallback(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("ServeBrowser did not exit")
+	}
+}
+
+func TestServeNegotiatesBrowserSecurityTypeAndServesFrames(t *testing.T) {
+	key := browserTestKey()
+	width, height := 8, 4
+	frame := browserTestFrame(width, height, 9, 8, 7)
+	cert, _, err := GenerateEphemeralCertificate()
+	if err != nil {
+		t.Fatalf("GenerateEphemeralCertificate: %v", err)
+	}
+	opts := ServerOptions{
+		DesktopName:  "Negotiated Browser",
+		MaxSeconds:   10,
+		PollInterval: 10 * time.Millisecond,
+		Certificate:  cert,
+		Capture:      func() (*image.RGBA, error) { return frame, nil },
+		BrowserKey:   key,
+	}
+	serverSide, clientSide := net.Pipe()
+	defer clientSide.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- Serve(ctx, serverSide, opts) }()
+
+	_ = clientSide.SetDeadline(time.Now().Add(3 * time.Second))
+	banner := make([]byte, 12)
+	if _, err := io.ReadFull(clientSide, banner); err != nil {
+		t.Fatalf("read banner: %v", err)
+	}
+	if string(banner) != "RFB 003.008\n" {
+		t.Fatalf("banner = %q", banner)
+	}
+	if _, err := clientSide.Write([]byte("RFB 003.008\n")); err != nil {
+		t.Fatalf("write version: %v", err)
+	}
+	security := make([]byte, 3)
+	if _, err := io.ReadFull(clientSide, security); err != nil {
+		t.Fatalf("read security types: %v", err)
+	}
+	if security[0] != 2 || security[1] != securityVeNCrypt || security[2] != securityBrowserGCM {
+		t.Fatalf("security types = %v, want [2 19 129]", security)
+	}
+	if _, err := clientSide.Write([]byte{securityBrowserGCM}); err != nil {
+		t.Fatalf("select browser security: %v", err)
+	}
+	if _, err := clientSide.Write([]byte(browserwire.Preamble)); err != nil {
+		t.Fatalf("write preamble: %v", err)
+	}
+	clientConn, err := browserwire.NewConn(key, browserwire.SenderClient, clientSide, clientSide)
+	if err != nil {
+		t.Fatalf("NewConn: %v", err)
+	}
+	if err := clientSide.SetDeadline(time.Time{}); err != nil {
+		t.Fatalf("clear deadline: %v", err)
+	}
+	helloMsg := readBrowserClientMessage(t, clientConn, clientSide)
+	if helloMsg[0] != browserwire.MsgServerHello {
+		t.Fatalf("first encrypted message type = %d", helloMsg[0])
+	}
+	var parsed browserHelloMessage
+	if err := json.Unmarshal(helloMsg[1:], &parsed); err != nil {
+		t.Fatalf("parse hello: %v", err)
+	}
+	if parsed.Width != width || parsed.Height != height || parsed.DesktopName != "Negotiated Browser" {
+		t.Fatalf("hello = %+v", parsed)
+	}
+	clientHello, _ := json.Marshal(browserClientHelloMessage{Type: "client_hello", Version: 1, Encodings: []string{"raw"}})
+	if err := clientConn.WriteMessage(append([]byte{browserwire.MsgClientHello}, clientHello...)); err != nil {
+		t.Fatalf("send client hello: %v", err)
+	}
+	update := readBrowserClientMessage(t, clientConn, clientSide)
+	if update[0] != browserwire.MsgFrameUpdate || update[11] != browserEncodingRaw {
+		t.Fatalf("unexpected frame update header: %v", update[:min(len(update), 12)])
+	}
+	if update[12] != 9 || update[13] != 8 || update[14] != 7 || update[15] != 255 {
+		t.Fatalf("first pixel = %v", update[12:16])
+	}
+
+	_ = clientSide.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Serve returned error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Serve did not exit after client close")
 	}
 }

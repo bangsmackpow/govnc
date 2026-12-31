@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bangsmackpow/govnc/internal/browserwire"
 	"github.com/bangsmackpow/govnc/internal/buildinfo"
 	"github.com/bangsmackpow/govnc/internal/platform"
 	"github.com/bangsmackpow/govnc/internal/relayws"
@@ -25,10 +24,6 @@ import (
 )
 
 const (
-	// browserProbeTimeout bounds how long a browser-enabled server waits for a
-	// viewer's first byte before assuming a native RFB client (which waits for
-	// the server banner) and starting the native handshake.
-	browserProbeTimeout = 600 * time.Millisecond
 	// browserCapabilitiesJSON is written to GOVNC_CAPABILITIES_FILE so the
 	// OpenRMM agent can advertise supported viewer features to the portal.
 	browserCapabilitiesJSON = "{\"capabilities\":[\"browser-v1\"]}\n"
@@ -257,26 +252,15 @@ func main() {
 			clipboardMu.Unlock()
 			_ = backend.WriteClipboard(text)
 		},
+		BrowserKey: cfg.BrowserKey,
 	}
-
-	// A single relay stream can carry either a native VeNCrypt/TLS RFB viewer
-	// or the encrypted browser transport. Browser viewers send their preamble
-	// immediately; native viewers wait for the server banner, so a short probe
-	// distinguishes the two without altering the native wire protocol.
-	pump := browserwire.NewPump(stream)
-	browserMode := false
 	if len(cfg.BrowserKey) > 0 {
-		if first, ok := pump.PeekFirst(browserProbeTimeout); ok && first == browserwire.Preamble[0] {
-			browserMode = true
-		}
+		log.write("browser viewer transport enabled (RFB security type 129 alongside VeNCrypt)")
 	}
-	if browserMode {
-		log.write("viewer transport: browser")
-		err = rfb.ServeBrowser(ctx, pump, opts, cfg.BrowserKey)
-	} else {
-		log.write("viewer transport: native")
-		err = rfb.Serve(ctx, pump, opts)
-	}
+	// The RFB banner/version/security-type prelude selects either the existing
+	// VeNCrypt/TLS native path or the encrypted browser transport, so both
+	// viewer types work on the same relay stream regardless of when they attach.
+	err = rfb.Serve(ctx, stream, opts)
 	if err != nil {
 		log.fatal(err)
 	}

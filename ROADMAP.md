@@ -12,10 +12,11 @@ CI plus a release dry run; promotion is gated on two manual validation passes be
   with SHA-256 pinning, Raw/CopyRect/RRE/Hextile/ZRLE, cursor/clipboard/input.
 - [x] OpenRMM WebSocket relay transport (`internal/relayws`) and `govnc://`/relay-fragment parsing.
 - [x] Browser viewer transport (`internal/browserwire`, `internal/rfb/browser.go`): opt-in via `GOVNC_BROWSER_KEY`,
-  auto-detects native RFB vs encrypted browser frames on the same relay stream, AES-256-GCM framing with
-  direction counters, JSON hello/client hello, Raw/ZRLE updates, cursor, clipboard, pointer/keysym input, ping/pong,
-  capabilities file for agent/portal discovery, and Go tests covering ZRLE frames, cursor, input, clipboard, ping,
-  refresh, raw fallback, framing tamper/replay rejection, and stream probing.
+  advertised as RFB security type `129` alongside VeNCrypt (`19`) so native and browser viewers share the relay
+  stream, AES-256-GCM framing with direction counters, JSON hello/client hello, Raw/ZRLE updates, cursor, clipboard,
+  pointer/keysym input, ping/pong, capabilities file for agent/portal discovery, and Go tests covering RFB security
+  negotiation, ZRLE frames, cursor, input, clipboard, ping, refresh, raw fallback, and framing tamper/replay
+  rejection.
 - [x] Gio viewer (`internal/viewer`): prompts, reconnect with backoff, full screen, clipboard sync modes, remote
   cursor rendering, view-only, Fit/1:1, unit tests.
 - [x] Windows pure-Go backend: GDI capture, `SendInput`, Unicode clipboard, color/monochrome cursor capture,

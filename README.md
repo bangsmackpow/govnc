@@ -136,15 +136,16 @@ missing X11 `DISPLAY`, or missing macOS Screen Recording/Accessibility permissio
 
 ### Browser viewer transport (browser mode)
 
-When `GOVNC_BROWSER_KEY` is set, `govnc-server` accepts **both** viewer types on the same relay connection:
+When `GOVNC_BROWSER_KEY` is set, `govnc-server` accepts **both** viewer types on the same relay connection. The
+standard RFB 3.8 banner and version greeting run first; the server then advertises two security types:
+VeNCrypt (`19`) and the vendor-specific encrypted browser transport (`129`).
 
-- **Native GoVNC viewer:** waits for the server's RFB banner; when no viewer bytes arrive within the 600 ms probe
-  window the server runs the existing RFB 3.8 + VeNCrypt/TLS path unchanged. The only native-visible change is that
-  short startup probe.
-- **Browser viewer:** sends the plaintext preamble `GOVNC-BROWSER 1\n` immediately. The server then switches to
+- **Native GoVNC viewer:** selects VeNCrypt (`19`) exactly as before and continues through the existing RFB 3.8 +
+  VeNCrypt/TLS path. Native clients are unaffected.
+- **Browser viewer:** selects security type `129`, sends the plaintext preamble `GOVNC-BROWSER 1\n`, and switches to
   length-prefixed AES-256-GCM frames keyed by the 32-byte session key (never sent to the relay). Nonces use a
   direction lane (`SERV`/`CLNT`) plus a per-direction counter, so replaying or reordering frames fails
-  authentication.
+  authentication. Because selection happens in the RFB negotiation, either viewer type can attach at any time.
 
 Decrypted browser messages are compact binary frames:
 

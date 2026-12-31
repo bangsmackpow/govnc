@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bangsmackpow/govnc/internal/browserwire"
 	"github.com/bangsmackpow/govnc/internal/zrle"
 )
 
@@ -31,6 +32,9 @@ type ServerOptions struct {
 	OnPointer       func(mask byte, x, y int)
 	PollInterval    time.Duration
 	InitialFrame    *image.RGBA
+	// BrowserKey enables the encrypted browser viewer transport alongside the
+	// native VeNCrypt/TLS path. Must be nil or a 32-byte session key.
+	BrowserKey []byte
 }
 
 type clientRequest struct {
@@ -117,12 +121,40 @@ func Serve(ctx context.Context, stream io.ReadWriteCloser, opts ServerOptions) e
 	if version != "RFB 003.008\n" {
 		return &ProtocolError{"GoVNC server requires RFB 3.8 with VeNCrypt TLS"}
 	}
-	if err := writeAll(writer, []byte{1, securityVeNCrypt}); err != nil {
-		return err
+	if len(opts.BrowserKey) == browserwire.KeySize {
+		// Advertise VeNCrypt first and the browser transport second so native
+		// viewers keep selecting VeNCrypt unchanged.
+		if err := writeAll(writer, []byte{2, securityVeNCrypt, securityBrowserGCM}); err != nil {
+			return err
+		}
+	} else {
+		if err := writeAll(writer, []byte{1, securityVeNCrypt}); err != nil {
+			return err
+		}
 	}
 	chosen, err := reader.readU8()
 	if err != nil {
 		return err
+	}
+	if chosen == securityBrowserGCM {
+		if len(opts.BrowserKey) != browserwire.KeySize {
+			return &ProtocolError{"client selected browser security but browser mode is not enabled"}
+		}
+		preamble, preambleErr := reader.readBytes(len(browserwire.Preamble))
+		if preambleErr != nil {
+			return preambleErr
+		}
+		if string(preamble) != browserwire.Preamble {
+			return &ProtocolError{"client did not send the GoVNC browser preamble"}
+		}
+		browserOpts := opts
+		browserOpts.InitialFrame = initial
+		return serveBrowserSession(
+			ctx,
+			&splitReadWrite{reader: reader.r, writer: stream, closer: stream},
+			browserOpts,
+			opts.BrowserKey,
+		)
 	}
 	if chosen != securityVeNCrypt {
 		return &ProtocolError{"client did not select VeNCrypt security"}

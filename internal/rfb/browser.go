@@ -28,6 +28,23 @@ const (
 	browserEncodingZRLE byte = 1
 )
 
+// securityBrowserGCM is the vendor-specific RFB security type (advertised in
+// addition to VeNCrypt when a browser key is configured) that selects the
+// encrypted browser transport after the normal RFB version/security prelude.
+const securityBrowserGCM = 129
+
+// splitReadWrite lets the browser session continue reading from the existing
+// buffered RFB wire reader while writing directly to the underlying stream.
+type splitReadWrite struct {
+	reader io.Reader
+	writer io.Writer
+	closer io.Closer
+}
+
+func (s *splitReadWrite) Read(p []byte) (int, error)  { return s.reader.Read(p) }
+func (s *splitReadWrite) Write(p []byte) (int, error) { return s.writer.Write(p) }
+func (s *splitReadWrite) Close() error                { return s.closer.Close() }
+
 type browserHelloMessage struct {
 	Type         string          `json:"type"`
 	Version      int             `json:"version"`
@@ -48,12 +65,27 @@ type browserReadResult struct {
 	err     error
 }
 
-// ServeBrowser runs the application-layer encrypted browser viewer transport
-// over stream (the same raw relay byte stream the native TLS/RFB server uses).
-// The caller has already detected the browser preamble via browserwire.Pump.
-// The key must be the shared 32-byte session key provided by the OpenRMM
-// controller; it is never transmitted over this stream.
+// ServeBrowser reads the plaintext browser preamble then runs the
+// application-layer encrypted browser viewer transport over stream. It is
+// used by tests and callers that have already selected browser mode; the main
+// Serve path selects it through the RFB security type negotiation instead.
 func ServeBrowser(ctx context.Context, stream io.ReadWriteCloser, opts ServerOptions, key []byte) error {
+	if len(key) != browserwire.KeySize {
+		return errors.New("GoVNC browser mode requires a 32-byte session key")
+	}
+	var preamble [len(browserwire.Preamble)]byte
+	if _, err := io.ReadFull(stream, preamble[:]); err != nil {
+		return fmt.Errorf("read browser preamble: %w", err)
+	}
+	if string(preamble[:]) != browserwire.Preamble {
+		return &ProtocolError{"client did not send the GoVNC browser preamble"}
+	}
+	return serveBrowserSession(ctx, stream, opts, key)
+}
+
+// serveBrowserSession runs the encrypted browser protocol after the browser
+// preamble has been consumed.
+func serveBrowserSession(ctx context.Context, stream io.ReadWriteCloser, opts ServerOptions, key []byte) error {
 	if len(key) != browserwire.KeySize {
 		return errors.New("GoVNC browser mode requires a 32-byte session key")
 	}
@@ -74,21 +106,16 @@ func ServeBrowser(ctx context.Context, stream io.ReadWriteCloser, opts ServerOpt
 		pollInterval = 10 * time.Millisecond
 	}
 
-	var preamble [len(browserwire.Preamble)]byte
-	if _, err := io.ReadFull(stream, preamble[:]); err != nil {
-		return fmt.Errorf("read browser preamble: %w", err)
-	}
-	if string(preamble[:]) != browserwire.Preamble {
-		return &ProtocolError{"client did not send the GoVNC browser preamble"}
-	}
-
 	conn, err := browserwire.NewConn(key, browserwire.SenderServer, stream, stream)
 	if err != nil {
 		return err
 	}
-	initial, err := opts.Capture()
-	if err != nil {
-		return fmt.Errorf("initial frame capture: %w", err)
+	initial := opts.InitialFrame
+	if initial == nil {
+		initial, err = opts.Capture()
+		if err != nil {
+			return fmt.Errorf("initial frame capture: %w", err)
+		}
 	}
 	if initial == nil {
 		return errors.New("initial frame capture returned nil")
