@@ -248,6 +248,14 @@ CGO_ENABLED=0 go build ./cmd/govnc-server
 
 The Linux X11 integration test starts `Xvfb` itself when it is installed and skips otherwise.
 
+For OpenRMM browser-viewer end-to-end tests on headless or locked hosts, `cmd/govnc-e2e-server` is a
+test-only stand-in that uses the same `rfb.Serve` browser transport and relay client with a synthetic
+framebuffer and JSONL pointer/key/clipboard event log. It is not included in release artifacts:
+
+```bash
+go build -o govnc-e2e-server ./cmd/govnc-e2e-server
+```
+
 ### macOS permissions and bundle
 
 Remote desktop capture/input requires a one-time manual grant on the Mac:
